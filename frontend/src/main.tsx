@@ -9,6 +9,7 @@ import {
   type MarketId,
   type PerformanceRow,
 } from './api'
+import PortfolioScore from './PortfolioScore'
 import SymbolPicker from './SymbolPicker'
 import './styles.css'
 
@@ -84,6 +85,7 @@ function Result({ result }: { result: AnalysisResponse }) {
           <p className="muted">新しい銘柄は最初の終値を確認した後、次の評価日に組み入れます。</p>
         </div>
       )}
+      <PortfolioScore result={result} />
       <div className="table-scroll" tabIndex={0} aria-label="成績の比較表">
         <table>
           <thead>
@@ -204,7 +206,7 @@ function App() {
           </span>
           QuantAlloc
         </div>
-        <span className="version">v0.30</span>
+        <span className="version">v0.31</span>
       </header>
       <main>
         <div className="intro">
