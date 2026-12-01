@@ -59,6 +59,7 @@ def test_api_uses_prior_training_for_short_evaluation(
         "TOPIX",
     ]
     assert not result["annualized_metrics_available"]
+    assert result["score"] is None
     assert all(
         row["cagr"] is None and row["period_return"] is not None
         for row in result["performance"]
@@ -244,6 +245,10 @@ def test_api_uses_selected_market_and_tickers(
     assert payload["benchmark_label"] == label
     assert payload["currency"] == currency
     assert payload["performance"][1]["label"] == label
+    assert payload["score"] is not None
+    assert payload["score"]["total"] == sum(
+        component["points"] for component in payload["score"]["components"]
+    )
     assert len(payload["cumulative_returns"]) == payload["evaluation"]["observations"]
 
 
@@ -259,3 +264,4 @@ def test_api_serializes_undefined_sharpe_as_null(
     )
     assert response.status_code == 200, response.text
     assert all(row["sharpe"] is None for row in response.json()["performance"])
+    assert response.json()["score"] is None

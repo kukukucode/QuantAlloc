@@ -17,6 +17,7 @@ from src.metrics import (
     sharpe_ratio,
     wealth_index,
 )
+from src.portfolio_score import PortfolioScore, score_portfolio
 from src.sample_config import (
     ANALYSIS_STRATEGY_LABELS,
     BENCHMARK_TICKER,
@@ -35,7 +36,7 @@ from src.symbol_search import (
 from src.web_analysis import NoEvaluationData, run_web_analysis
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="QuantAlloc", version="0.30")
+app = FastAPI(title="QuantAlloc", version="0.31")
 MarketId = Literal["jp", "us"]
 MAX_TICKERS = 15
 MIN_ANNUALIZED_OBSERVATIONS = 126
@@ -127,6 +128,7 @@ class AnalysisResponse(BaseModel):
     unavailable_tickers: list[str]
     skipped_sessions: int
     performance: list[PerformanceRow]
+    score: PortfolioScore | None
     cumulative_returns: list[ReturnPoint]
 
 
@@ -253,6 +255,26 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     )
     cumulative = returns.apply(wealth_index) - 1.0
     labels = (ANALYSIS_STRATEGY_LABELS[result.strategy], market.benchmark_label)
+    performance = [
+        PerformanceRow(
+            label=label,
+            period_return=float(cumulative[column].iloc[-1]),
+            cagr=_finite_or_none(cagr(series)) if show_annualized else None,
+            volatility=_finite_or_none(annualized_volatility(series))
+            if show_annualized
+            else None,
+            sharpe=_finite_or_none(sharpe_ratio(series)) if show_annualized else None,
+            max_drawdown=_finite_or_none(max_drawdown(series)),
+        )
+        for label, (column, series) in zip(labels, returns.items())
+    ]
+    score = (
+        score_portfolio(performance[0].model_dump(), performance[1].model_dump())
+        if show_annualized
+        and result.strategy == request.strategy
+        and not result.unavailable
+        else None
+    )
     return AnalysisResponse(
         requested=request.model_copy(update={"tickers": tickers}),
         applied_strategy=result.strategy,
@@ -269,21 +291,8 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         entry_dates={ticker: day.date() for ticker, day in result.entry_dates.items()},
         unavailable_tickers=result.unavailable,
         skipped_sessions=result.skipped_sessions,
-        performance=[
-            PerformanceRow(
-                label=label,
-                period_return=float(cumulative[column].iloc[-1]),
-                cagr=_finite_or_none(cagr(series)) if show_annualized else None,
-                volatility=_finite_or_none(annualized_volatility(series))
-                if show_annualized
-                else None,
-                sharpe=_finite_or_none(sharpe_ratio(series))
-                if show_annualized
-                else None,
-                max_drawdown=_finite_or_none(max_drawdown(series)),
-            )
-            for label, (column, series) in zip(labels, returns.items())
-        ],
+        performance=performance,
+        score=score,
         cumulative_returns=[
             ReturnPoint(date=day.date(), strategy=strategy, benchmark=benchmark)
             for day, strategy, benchmark in cumulative.itertuples()

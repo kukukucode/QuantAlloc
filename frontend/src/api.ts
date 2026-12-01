@@ -36,6 +36,13 @@ export type PerformanceRow = {
   max_drawdown: number | null
 }
 
+export type ScoreMetric = 'cagr' | 'volatility' | 'sharpe' | 'max_drawdown'
+
+export type PortfolioScore = {
+  total: number
+  components: { metric: ScoreMetric; points: number }[]
+}
+
 export type AnalysisResponse = {
   requested: AnalysisRequest
   applied_strategy: string
@@ -49,6 +56,7 @@ export type AnalysisResponse = {
   unavailable_tickers: string[]
   skipped_sessions: number
   performance: PerformanceRow[]
+  score: PortfolioScore | null
   cumulative_returns: { date: string; strategy: number; benchmark: number }[]
 }
 
