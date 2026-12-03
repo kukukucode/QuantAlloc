@@ -33,6 +33,11 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
   useEffect(() => {
     if (!canvas.current) return
 
+    const theme = getComputedStyle(canvas.current)
+    const strategyColor = theme.getPropertyValue('--chart-strategy').trim()
+    const benchmarkColor = theme.getPropertyValue('--chart-benchmark').trim()
+    const muted = theme.getPropertyValue('--muted').trim()
+    const grid = theme.getPropertyValue('--line').trim()
     const chart = new Chart(canvas.current, {
       type: 'line',
       data: {
@@ -41,14 +46,14 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
           {
             label: strategyLabel,
             data: points.map((point) => point.strategy * 100),
-            borderColor: '#46ddba',
-            backgroundColor: '#46ddba',
+            borderColor: strategyColor,
+            backgroundColor: strategyColor,
           },
           {
             label: benchmarkLabel,
             data: points.map((point) => point.benchmark * 100),
-            borderColor: '#a9afff',
-            backgroundColor: '#a9afff',
+            borderColor: benchmarkColor,
+            backgroundColor: benchmarkColor,
             borderDash: [6, 4],
           },
         ],
@@ -59,7 +64,7 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
         interaction: { mode: 'index', intersect: false },
         elements: { line: { borderWidth: 2 }, point: { radius: points.length === 1 ? 4 : 0, hoverRadius: 4 } },
         plugins: {
-          legend: { labels: { color: '#c5d3d8', boxWidth: 22 }, align: 'start' },
+          legend: { labels: { color: muted, boxWidth: 22 }, align: 'start' },
           tooltip: {
             callbacks: {
               label: (item) => `${item.dataset.label}: ${item.formattedValue}%`,
@@ -69,11 +74,11 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: '#98aab3', maxTicksLimit: 6, maxRotation: 0 },
+            ticks: { color: muted, maxTicksLimit: 6, maxRotation: 0 },
           },
           y: {
-            grid: { color: '#26383f' },
-            ticks: { color: '#98aab3', callback: (value) => `${value}%` },
+            grid: { color: grid },
+            ticks: { color: muted, callback: (value) => `${value}%` },
           },
         },
       },

@@ -5,6 +5,7 @@ import math
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
@@ -36,10 +37,12 @@ from src.symbol_search import (
 from src.web_analysis import NoEvaluationData, run_web_analysis
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="QuantAlloc", version="0.31")
-MarketId = Literal["jp", "us"]
+app = FastAPI(title="QuantAlloc", version="0.32")
+SearchMarket = Literal["jp", "us"]
+MarketId = Literal["jp", "us", "mixed"]
 MAX_TICKERS = 15
 MIN_ANNUALIZED_OBSERVATIONS = 126
+USDJPY_TICKER = "JPY=X"
 
 
 class MarketConfig(BaseModel):
@@ -66,6 +69,14 @@ MARKETS: dict[MarketId, MarketConfig] = {
         default_tickers=["AAPL", "MSFT", "AMZN", "GOOGL", "JPM"],
     ),
 }
+MARKETS["mixed"] = MarketConfig(
+    label="日米混合",
+    currency="JPY",
+    benchmark_ticker=f"{MARKETS['jp'].benchmark_ticker} + {MARKETS['us'].benchmark_ticker}",
+    benchmark_label="日米50/50",
+    default_tickers=MARKETS["jp"].default_tickers[:3]
+    + MARKETS["us"].default_tickers[:3],
+)
 
 
 class DateRange(BaseModel):
@@ -143,13 +154,16 @@ def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[s
     tickers = []
     for value in request.tickers:
         ticker = value.strip().upper()
-        if request.market == "jp":
-            ticker = ticker.removesuffix(".T")
-            if not JP_TICKER.fullmatch(ticker):
+        jp_code = ticker.removesuffix(".T")
+        if request.market == "jp" or (
+            request.market == "mixed"
+            and (ticker.endswith(".T") or JP_TICKER.fullmatch(jp_code))
+        ):
+            if not JP_TICKER.fullmatch(jp_code):
                 raise HTTPException(
                     422, "日本株は4文字の証券コードで入力してください。"
                 )
-            ticker += ".T"
+            ticker = f"{jp_code}.T"
         else:
             ticker = ticker.replace(".", "-")
             if not US_TICKER.fullmatch(ticker):
@@ -160,6 +174,13 @@ def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[s
 
     if len(set(tickers)) != len(tickers):
         raise HTTPException(422, "重複している銘柄を削除してください。")
+    if (
+        request.market == "mixed"
+        and len({ticker.endswith(".T") for ticker in tickers}) != 2
+    ):
+        raise HTTPException(
+            422, "日米混合では日本株と米国株をそれぞれ1銘柄以上選択してください。"
+        )
     return tickers
 
 
@@ -187,7 +208,7 @@ def configuration() -> AnalysisConfig:
 
 @app.get("/api/symbols")
 def search_symbols(
-    market: MarketId, q: Annotated[str, Query(min_length=2, max_length=80)]
+    market: SearchMarket, q: Annotated[str, Query(min_length=2, max_length=80)]
 ) -> list[SymbolMatch]:
     query = normalize_symbol_query(q)
     if len(query) < 2:
@@ -219,10 +240,29 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     ).isoformat()
     end_exclusive = (request.end_date + timedelta(days=1)).isoformat()
     try:
-        asset_prices = fetch_prices(tickers, start, end_exclusive, fill_missing=False)
-        benchmark_prices = fetch_prices(
-            [market.benchmark_ticker], start, end_exclusive, fill_missing=False
-        )
+        if request.market == "mixed":
+            jp_index = MARKETS["jp"].benchmark_ticker
+            us_index = MARKETS["us"].benchmark_ticker
+            symbols = list(dict.fromkeys([*tickers, jp_index, us_index, USDJPY_TICKER]))
+            prices = fetch_prices(symbols, start, end_exclusive, fill_missing=False)
+            prices = prices.where(np.isfinite(prices) & (prices > 0))
+            traded_in_both = prices[[jp_index, us_index]].notna().all(axis=1)
+            prices = prices.loc[traded_in_both]
+            fx = prices[USDJPY_TICKER]
+            if not fx.loc[str(request.start_date) :].notna().any():
+                raise ValueError("no USD/JPY quotes on shared evaluation sessions")
+            usd_tickers = [ticker for ticker in tickers if not ticker.endswith(".T")]
+            usd_columns = list(dict.fromkeys([*usd_tickers, us_index]))
+            prices[usd_columns] = prices[usd_columns].mul(fx, axis=0)
+            asset_prices = prices[tickers]
+            benchmark_prices = prices[[jp_index, us_index]]
+        else:
+            asset_prices = fetch_prices(
+                tickers, start, end_exclusive, fill_missing=False
+            )
+            benchmark_prices = fetch_prices(
+                [market.benchmark_ticker], start, end_exclusive, fill_missing=False
+            )[market.benchmark_ticker]
     except (ValueError, RuntimeError, OSError) as exc:
         logger.warning("Price retrieval failed: %s", exc)
         raise HTTPException(
@@ -232,7 +272,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     try:
         result = run_web_analysis(
             asset_prices,
-            benchmark_prices[market.benchmark_ticker],
+            benchmark_prices,
             request.strategy,
             request.start_date,
             request.end_date,
@@ -253,6 +293,11 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     show_annualized = (
         len(returns) >= MIN_ANNUALIZED_OBSERVATIONS and result.skipped_sessions == 0
     )
+    periods_per_year = 252
+    if show_annualized and request.market == "mixed":
+        intervals = len(returns) - 1
+        span = (returns.index[-1] - returns.index[0]).days
+        periods_per_year = max(1, round(intervals * 365.25 / span))
     cumulative = returns.apply(wealth_index) - 1.0
     labels = (ANALYSIS_STRATEGY_LABELS[result.strategy], market.benchmark_label)
     performance = [
@@ -260,10 +305,14 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
             label=label,
             period_return=float(cumulative[column].iloc[-1]),
             cagr=_finite_or_none(cagr(series)) if show_annualized else None,
-            volatility=_finite_or_none(annualized_volatility(series))
+            volatility=_finite_or_none(annualized_volatility(series, periods_per_year))
             if show_annualized
             else None,
-            sharpe=_finite_or_none(sharpe_ratio(series)) if show_annualized else None,
+            sharpe=_finite_or_none(
+                sharpe_ratio(series, periods_per_year=periods_per_year)
+            )
+            if show_annualized
+            else None,
             max_drawdown=_finite_or_none(max_drawdown(series)),
         )
         for label, (column, series) in zip(labels, returns.items())

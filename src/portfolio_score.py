@@ -2,17 +2,18 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from math import isclose, isfinite
+from math import isfinite
 from typing import Literal
 
 ScoreMetric = Literal["cagr", "volatility", "sharpe", "max_drawdown"]
 MAX_POINTS = 25
 # Percentages are decimal fractions. Drawdown is negative, so higher is better.
-RULES: tuple[tuple[ScoreMetric, int, float], ...] = (
-    ("cagr", 1, 0.001),
-    ("volatility", -1, 0.001),
-    ("sharpe", 1, 0.01),
-    ("max_drawdown", 1, 0.001),
+# Metric, favorable direction, tie tolerance, and difference for a full swing.
+RULES: tuple[tuple[ScoreMetric, int, float, float], ...] = (
+    ("cagr", 1, 0.001, 0.10),
+    ("volatility", -1, 0.001, 0.10),
+    ("sharpe", 1, 0.01, 0.50),
+    ("max_drawdown", 1, 0.001, 0.10),
 )
 
 
@@ -20,6 +21,7 @@ RULES: tuple[tuple[ScoreMetric, int, float], ...] = (
 class ScoreComponent:
     metric: ScoreMetric
     points: float
+    difference: float
 
 
 @dataclass(frozen=True)
@@ -31,9 +33,9 @@ class PortfolioScore:
 def score_portfolio(
     portfolio: Mapping[str, float | None], benchmark: Mapping[str, float | None]
 ) -> PortfolioScore | None:
-    """Award 25, 12.5, or 0 points per metric relative to the benchmark."""
+    """Interpolate points from the benchmark gap, starting at 12.5 for a tie."""
     components = []
-    for metric, direction, tolerance in RULES:
+    for metric, direction, tolerance, full_swing in RULES:
         strategy_value, benchmark_value = portfolio.get(metric), benchmark.get(metric)
         if (
             strategy_value is None
@@ -43,11 +45,10 @@ def score_portfolio(
         ):
             return None
         difference = strategy_value - benchmark_value
-        tied = abs(difference) <= tolerance or isclose(
-            abs(difference), tolerance, rel_tol=0, abs_tol=1e-12
+        magnitude = min(
+            1.0, max(0.0, abs(difference) - tolerance) / (full_swing - tolerance)
         )
-        points = float(MAX_POINTS) if direction * difference > 0 else 0.0
-        if tied:
-            points = MAX_POINTS / 2
-        components.append(ScoreComponent(metric, points))
-    return PortfolioScore(sum(component.points for component in components), components)
+        direction_of_difference = direction if difference >= 0 else -direction
+        points = round(MAX_POINTS / 2 * (1 + direction_of_difference * magnitude), 1)
+        components.append(ScoreComponent(metric, points, difference))
+    return PortfolioScore(round(sum(item.points for item in components), 1), components)

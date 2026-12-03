@@ -25,7 +25,7 @@ class WebAnalysis:
 
 def run_web_analysis(
     asset_prices: pd.DataFrame,
-    benchmark_prices: pd.Series,
+    benchmark_prices: pd.Series | pd.DataFrame,
     strategy: str,
     start_date: date,
     end_date: date,
@@ -36,7 +36,9 @@ def run_web_analysis(
     benchmark = benchmark_prices.where(
         np.isfinite(benchmark_prices) & (benchmark_prices > 0)
     )
-    benchmark = benchmark.loc[:end].dropna()
+    benchmark = benchmark.loc[:end]
+    if isinstance(benchmark, pd.Series):
+        benchmark = benchmark.dropna().to_frame()
     assets = asset_prices.reindex(benchmark.index)
     assets = assets.where(np.isfinite(assets) & (assets > 0))
 
@@ -45,7 +47,9 @@ def run_web_analysis(
     priced_in_window = assets.loc[start:].notna().any()
     assets = assets.loc[:, priced_in_window]
     observed = assets.notna()
-    valuation_dates = assets.index[(observed | ~observed.cummax()).all(axis=1)]
+    valuation_dates = assets.index[
+        (observed | ~observed.cummax()).all(axis=1) & benchmark.notna().all(axis=1)
+    ]
     asset_returns = assets.loc[valuation_dates].pct_change(fill_method=None)
     benchmark_returns = benchmark.loc[valuation_dates].pct_change(fill_method=None)
     start_position = benchmark.index.searchsorted(start)
@@ -95,8 +99,21 @@ def run_web_analysis(
         asset_entry_dates=entry_dates if strategy == "equal_weight" else None,
     )
     evaluated = result.net_returns.index
+    benchmark_returns = benchmark_returns.loc[evaluated]
+    if benchmark_returns.shape[1] == 1:
+        benchmark_series = benchmark_returns.iloc[:, 0]
+    else:
+        # Rebalance the equal-weight index mix on the same fixed cadence.
+        benchmark_series = walk_forward_backtest(
+            benchmark_returns,
+            "equal_weight",
+            estimation_window=0,
+            holding_period=settings.holding_period,
+            transaction_cost_rate=0.0,
+            include_partial_period=True,
+        ).net_returns
     returns = pd.DataFrame(
-        {"strategy": result.net_returns, "benchmark": benchmark_returns.loc[evaluated]}
+        {"strategy": result.net_returns, "benchmark": benchmark_series}
     )
     unavailable = [symbol for symbol in asset_prices if symbol not in backtest_inputs]
     skipped = len(benchmark.loc[evaluated[0] : evaluated[-1]]) - len(evaluated)
