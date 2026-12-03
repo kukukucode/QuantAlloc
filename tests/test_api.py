@@ -77,6 +77,9 @@ def test_api_uses_prior_training_for_short_evaluation(
         {"market": "us", "tickers": ["7203.T"]},
         {"market": "us", "tickers": ["BTC-USD"]},
         {"market": "jp", "tickers": ["AAPL"]},
+        {"market": "mixed", "tickers": ["AAPL", "MSFT"]},
+        {"market": "mixed", "tickers": ["7203", "6758.T"]},
+        {"market": "mixed", "tickers": ["AAPL", "7203", "7203.T"]},
         {"tickers": ["7203", "7203.t"]},
         {"tickers": []},
         {"tickers": [str(7200 + index) for index in range(api.MAX_TICKERS + 1)]},
@@ -246,10 +249,53 @@ def test_api_uses_selected_market_and_tickers(
     assert payload["currency"] == currency
     assert payload["performance"][1]["label"] == label
     assert payload["score"] is not None
-    assert payload["score"]["total"] == sum(
-        component["points"] for component in payload["score"]["components"]
+    assert payload["score"]["total"] == pytest.approx(
+        sum(component["points"] for component in payload["score"]["components"])
     )
     assert len(payload["cumulative_returns"]) == payload["evaluation"]["observations"]
+
+
+def test_mixed_portfolio_values_assets_and_benchmark_in_yen(monkeypatch):
+    dates = pd.bdate_range("2024-09-02", periods=6)
+    prices = pd.DataFrame(
+        {
+            "7203.T": [100, None, 105, 110, 110, 110],
+            "AAPL": [100, 105, None, 110, 110, 110],
+            "1306.T": [100, None, 100, 100, 100, 100],
+            "VOO": [100, 100, None, 100, 100, 100],
+            api.USDJPY_TICKER: [100, 105, 105, 110, None, 110],
+        },
+        index=dates,
+    )
+
+    def fetch(symbols, *args, **kwargs):
+        return prices[symbols]
+
+    monkeypatch.setattr(api, "fetch_prices", fetch)
+    response = call_api(
+        "POST",
+        "/api/analysis",
+        json={
+            "market": "mixed",
+            "tickers": ["7203", "aapl"],
+            "strategy": "equal_weight",
+            "start_date": "2024-09-03",
+            "end_date": "2024-09-09",
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["currency"] == "JPY"
+    assert payload["requested"]["tickers"] == ["7203.T", "AAPL"]
+    assert [point["date"] for point in payload["cumulative_returns"]] == [
+        "2024-09-05",
+        "2024-09-09",
+    ]
+    assert payload["skipped_sessions"] == 1
+    assert payload["score"] is None
+    # Across the separate holidays, Toyota gained 10% and Apple 21% in yen.
+    assert payload["performance"][0]["period_return"] == pytest.approx(0.155)
+    assert payload["performance"][1]["period_return"] == pytest.approx(0.05)
 
 
 def test_api_serializes_undefined_sharpe_as_null(

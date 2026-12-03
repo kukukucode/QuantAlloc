@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { searchSymbols, type MarketId, type SymbolMatch } from './api'
+import { searchSymbols, type SearchMarket, type SymbolMatch } from './api'
 
 type SymbolPickerProps = {
-  market: MarketId
+  market: SearchMarket
   selected: string[]
   limit: number
   onChange: (symbols: string[]) => void

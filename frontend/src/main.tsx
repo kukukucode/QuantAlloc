@@ -8,6 +8,7 @@ import {
   type AnalysisResponse,
   type MarketId,
   type PerformanceRow,
+  type SearchMarket,
 } from './api'
 import PortfolioScore from './PortfolioScore'
 import SymbolPicker from './SymbolPicker'
@@ -125,7 +126,9 @@ function Result({ result }: { result: AnalysisResponse }) {
         />
       </Suspense>
       <p className="muted">
-        戦略は売買コスト控除後、比較先は連動ETF（{result.benchmark_ticker}）のリターンです。
+        戦略は売買コスト控除後です。{requested.market === 'mixed'
+          ? '比較基準はTOPIX連動ETFと円換算したS&P 500連動ETFを63評価日ごとに均等配分します。日次終値には市場ごとの時差があります。'
+          : `比較先は連動ETF（${result.benchmark_ticker}）のリターンです。`}
         いずれも{result.currency}ベースで計算しています。
       </p>
     </>
@@ -133,6 +136,7 @@ function Result({ result }: { result: AnalysisResponse }) {
 }
 
 function App() {
+  const [searchMarket, setSearchMarket] = useState<SearchMarket>('jp')
   const [config, setConfig] = useState<AnalysisConfig | null>(null)
   const [form, setForm] = useState<AnalysisForm | null>(null)
   const [configError, setConfigError] = useState('')
@@ -152,6 +156,7 @@ function App() {
           tickersByMarket: {
             jp: data.markets.jp.default_tickers,
             us: data.markets.us.default_tickers,
+            mixed: data.markets.mixed.default_tickers,
             [defaults.market]: tickers,
           },
         })
@@ -184,6 +189,10 @@ function App() {
       setError(`銘柄を1〜${config.max_tickers}件選択してください。`)
       return
     }
+    if (request.market === 'mixed' && new Set(tickers.map((symbol) => symbol.endsWith('.T'))).size !== 2) {
+      setError('日米混合では日本株と米国株をそれぞれ1銘柄以上選択してください。')
+      return
+    }
 
     setBusy(true)
     try {
@@ -206,12 +215,12 @@ function App() {
           </span>
           QuantAlloc
         </div>
-        <span className="version">v0.31</span>
+        <span className="version">v0.32</span>
       </header>
       <main>
         <div className="intro">
           <h1>ポートフォリオ分析</h1>
-          <p>日本株・米国株で配分戦略を検証し、各市場のベンチマークと比較します。</p>
+          <p>日本株と米国株の配分戦略を検証し、ベンチマークと比較します。</p>
         </div>
         <div className="workspace">
           <section className="panel settings" aria-labelledby="settings-title">
@@ -243,9 +252,18 @@ function App() {
                         </option>
                       ))}
                     </select>
+                    {form.market === 'mixed' && (
+                      <>
+                        <label htmlFor="search-market">銘柄を探す市場</label>
+                        <select id="search-market" value={searchMarket} onChange={(event) => setSearchMarket(event.target.value as SearchMarket)}>
+                          <option value="jp">日本株</option>
+                          <option value="us">米国株</option>
+                        </select>
+                      </>
+                    )}
                     <SymbolPicker
-                      key={form.market}
-                      market={form.market}
+                      key={`${form.market}:${searchMarket}`}
+                      market={form.market === 'mixed' ? searchMarket : form.market}
                       selected={form.tickersByMarket[form.market]}
                       limit={config.max_tickers}
                       onChange={(symbols) => updateForm({
@@ -290,7 +308,7 @@ function App() {
                 </form>
                 <dl className="assumptions">
                   <div>
-                    <dt>現地通貨</dt>
+                    <dt>評価通貨</dt>
                     <dd>{market.currency}</dd>
                   </div>
                   <div>
@@ -310,6 +328,9 @@ function App() {
                     <dd>{config.transaction_cost_bps} bps</dd>
                   </div>
                 </dl>
+                {form.market === 'mixed' && (
+                  <p className="muted">日米共通の取引日で評価します。米国株とS&P 500は円換算し、比較基準はTOPIXとS&P 500を50%ずつ配分します。</p>
+                )}
               </>
             )}
           </section>
@@ -326,7 +347,7 @@ function App() {
               </p>
             )}
             {!result && !busy && !error && (
-              <p className="empty">分析を実行すると、成績の比較と累積リターンを表示します。</p>
+              <p className="empty">分析を実行すると、採点・成績比較・累積リターンを表示します。</p>
             )}
             {result && <Result result={result} />}
           </section>

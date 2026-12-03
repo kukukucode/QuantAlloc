@@ -1,4 +1,5 @@
-export type MarketId = 'jp' | 'us'
+export type SearchMarket = 'jp' | 'us'
+export type MarketId = SearchMarket | 'mixed'
 
 export type SymbolMatch = { symbol: string; name: string }
 
@@ -40,7 +41,7 @@ export type ScoreMetric = 'cagr' | 'volatility' | 'sharpe' | 'max_drawdown'
 
 export type PortfolioScore = {
   total: number
-  components: { metric: ScoreMetric; points: number }[]
+  components: { metric: ScoreMetric; points: number; difference: number }[]
 }
 
 export type AnalysisResponse = {
@@ -84,7 +85,7 @@ export function fetchConfig(signal: AbortSignal) {
   return requestJson<AnalysisConfig>('/api/config', { signal })
 }
 
-export function searchSymbols(market: MarketId, query: string, signal: AbortSignal) {
+export function searchSymbols(market: SearchMarket, query: string, signal: AbortSignal) {
   const params = new URLSearchParams({ market, q: query })
   return requestJson<SymbolMatch[]>(`/api/symbols?${params}`, { signal })
 }
