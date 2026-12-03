@@ -20,12 +20,13 @@ class WebAnalysis:
     strategy: str
     entry_dates: dict[str, pd.Timestamp]
     unavailable: list[str]
-    skipped_sessions: int
+    missing_quotes: dict[date, list[str]]
 
 
 def run_web_analysis(
     asset_prices: pd.DataFrame,
-    benchmark_prices: pd.Series | pd.DataFrame,
+    benchmark_prices: pd.DataFrame,
+    benchmark_assets: dict[str, list[str]],
     strategy: str,
     start_date: date,
     end_date: date,
@@ -37,8 +38,6 @@ def run_web_analysis(
         np.isfinite(benchmark_prices) & (benchmark_prices > 0)
     )
     benchmark = benchmark.loc[:end]
-    if isinstance(benchmark, pd.Series):
-        benchmark = benchmark.dropna().to_frame()
     assets = asset_prices.reindex(benchmark.index)
     assets = assets.where(np.isfinite(assets) & (assets > 0))
 
@@ -47,9 +46,8 @@ def run_web_analysis(
     priced_in_window = assets.loc[start:].notna().any()
     assets = assets.loc[:, priced_in_window]
     observed = assets.notna()
-    valuation_dates = assets.index[
-        (observed | ~observed.cummax()).all(axis=1) & benchmark.notna().all(axis=1)
-    ]
+    missing = pd.concat([~observed & observed.cummax(), benchmark.isna()], axis=1)
+    valuation_dates = assets.index[~missing.any(axis=1)]
     asset_returns = assets.loc[valuation_dates].pct_change(fill_method=None)
     benchmark_returns = benchmark.loc[valuation_dates].pct_change(fill_method=None)
     start_position = benchmark.index.searchsorted(start)
@@ -99,22 +97,26 @@ def run_web_analysis(
         asset_entry_dates=entry_dates if strategy == "equal_weight" else None,
     )
     evaluated = result.net_returns.index
-    benchmark_returns = benchmark_returns.loc[evaluated]
-    if benchmark_returns.shape[1] == 1:
-        benchmark_series = benchmark_returns.iloc[:, 0]
-    else:
-        # Rebalance the equal-weight index mix on the same fixed cadence.
-        benchmark_series = walk_forward_backtest(
-            benchmark_returns,
-            "equal_weight",
-            estimation_window=0,
-            holding_period=settings.holding_period,
-            transaction_cost_rate=0.0,
-            include_partial_period=True,
-        ).net_returns
-    returns = pd.DataFrame(
-        {"strategy": result.net_returns, "benchmark": benchmark_series}
-    )
+    returns = result.net_returns.rename("strategy").to_frame()
+    for key, symbols in benchmark_assets.items():
+        series = benchmark_returns.loc[evaluated, symbols]
+        # Rebalance blended benchmarks on the same fixed cadence.
+        returns[key] = (
+            series.iloc[:, 0]
+            if len(symbols) == 1
+            else walk_forward_backtest(
+                series,
+                "equal_weight",
+                estimation_window=0,
+                holding_period=settings.holding_period,
+                transaction_cost_rate=0.0,
+                include_partial_period=True,
+            ).net_returns
+        )
     unavailable = [symbol for symbol in asset_prices if symbol not in backtest_inputs]
-    skipped = len(benchmark.loc[evaluated[0] : evaluated[-1]]) - len(evaluated)
-    return WebAnalysis(returns, strategy, entry_dates, unavailable, skipped)
+    skipped = missing.loc[evaluated[0] : evaluated[-1]].drop(index=evaluated)
+    missing_quotes = {
+        day.date(): list(dict.fromkeys(row.index[row]))
+        for day, row in skipped.iterrows()
+    }
+    return WebAnalysis(returns, strategy, entry_dates, unavailable, missing_quotes)

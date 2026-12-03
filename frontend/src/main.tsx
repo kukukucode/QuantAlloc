@@ -6,9 +6,10 @@ import {
   type AnalysisConfig,
   type AnalysisRequest,
   type AnalysisResponse,
+  type BenchmarkId,
   type MarketId,
   type PerformanceRow,
-  type SearchMarket,
+  type SymbolMatch,
 } from './api'
 import PortfolioScore from './PortfolioScore'
 import SymbolPicker from './SymbolPicker'
@@ -28,7 +29,13 @@ const metricColumns = [
   { key: 'max_drawdown', label: '最大ドローダウン' },
 ] as const
 
-type AnalysisForm = Omit<AnalysisRequest, 'tickers'> & { tickersByMarket: Record<MarketId, string[]> }
+type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers'> & { selected: SymbolMatch[] }
+
+function marketForSelection(selected: SymbolMatch[]): MarketId {
+  const hasYen = selected.some(({ symbol }) => symbol.endsWith('.T') || symbol.startsWith('FUND:'))
+  const hasUsd = selected.some(({ symbol }) => !symbol.endsWith('.T') && !symbol.startsWith('FUND:'))
+  return hasUsd ? (hasYen ? 'mixed' : 'us') : 'jp'
+}
 
 function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['key']) {
   const value = row[key]
@@ -36,11 +43,15 @@ function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['
   return (key === 'sharpe' ? decimal : percent).format(value)
 }
 
-function Result({ result }: { result: AnalysisResponse }) {
+function Result({ result, selected }: { result: AnalysisResponse; selected: SymbolMatch[] }) {
   const { evaluation, performance, cumulative_returns: points, requested } = result
   const strategyLabel = performance[0]?.label ?? result.requested.strategy
   const entries = Object.entries(result.entry_dates).sort((left, right) => left[1].localeCompare(right[1]))
   const portfolioDates = new Map<string, string[]>()
+  const names = new Map(selected.filter(({ symbol }) => symbol.startsWith('FUND:')).map(
+    ({ symbol, name }) => [symbol, name],
+  ))
+  const displaySymbol = (symbol: string) => names.get(symbol) ?? symbol.replace(/^FUND:/, '')
   for (const [symbol, day] of entries) {
     const group = portfolioDates.get(day) ?? []
     group.push(symbol)
@@ -58,7 +69,7 @@ function Result({ result }: { result: AnalysisResponse }) {
         </strong>
         <span>{evaluation.observations}営業日</span>
       </p>
-      {(!result.annualized_metrics_available || result.applied_strategy !== requested.strategy || result.unavailable_tickers.length > 0) && (
+      {(!result.annualized_metrics_available || result.applied_strategy !== requested.strategy || result.unavailable_tickers.length > 0 || result.skipped_sessions > 0) && (
         <div className="analysis-notice">
           {result.applied_strategy !== requested.strategy && (
             <p>選んだ戦略の学習履歴が足りないため、Equal Weightの結果を参考表示しています。</p>
@@ -67,10 +78,18 @@ function Result({ result }: { result: AnalysisResponse }) {
             <p>共通評価が{result.minimum_annualized_observations}営業日未満のため、年率指標とシャープレシオは表示しません。期間リターンと最大ドローダウンはこの期間内の参考値です。</p>
           )}
           {result.skipped_sessions > 0 && (
-            <p>一部の株価が欠けていた{result.skipped_sessions}営業日は評価日から除き、年率指標は表示しません。</p>
+            <details className="missing-quotes">
+              <summary>価格データが欠けていた{result.skipped_sessions}営業日を除外しました</summary>
+              <p>戦略とベンチマークの両方から除外し、前後の値動きは次の評価日に反映しています。</p>
+              <ul>
+                {Object.entries(result.missing_quotes).map(([day, symbols]) => (
+                  <li key={day}><time dateTime={day}>{day}</time> {symbols.map(displaySymbol).join('、') || '比較に必要な価格データ'}</li>
+                ))}
+              </ul>
+            </details>
           )}
           {result.unavailable_tickers.length > 0 && (
-            <p>指定期間に組み入れに必要な株価がそろわなかった銘柄：{result.unavailable_tickers.join('、')}</p>
+            <p>指定期間に組み入れに必要な価格がそろわなかった銘柄：{result.unavailable_tickers.map(displaySymbol).join('、')}</p>
           )}
         </div>
       )}
@@ -80,10 +99,10 @@ function Result({ result }: { result: AnalysisResponse }) {
           <ul>
             {[...portfolioDates].map(([day, symbols], index) => {
               assetCount += symbols.length
-              return <li key={day}>{day} {index > 0 && `${symbols.join('、')}を追加し、`}{assetCount}銘柄・各{percent.format(1 / assetCount)}</li>
+              return <li key={day}>{day} {index > 0 && `${symbols.map(displaySymbol).join('、')}を追加し、`}{assetCount}銘柄・各{percent.format(1 / assetCount)}</li>
             })}
           </ul>
-          <p className="muted">新しい銘柄は最初の終値を確認した後、次の評価日に組み入れます。</p>
+          <p className="muted">新しい銘柄は最初の価格を確認した後、次の評価日に組み入れます。</p>
         </div>
       )}
       <PortfolioScore result={result} />
@@ -122,43 +141,41 @@ function Result({ result }: { result: AnalysisResponse }) {
         <ReturnChart
           points={points}
           strategyLabel={strategyLabel}
-          benchmarkLabel={result.benchmark_label}
+          benchmarks={result.benchmarks}
         />
       </Suspense>
       <p className="muted">
-        戦略は売買コスト控除後です。{requested.market === 'mixed'
-          ? '比較基準はTOPIX連動ETFと円換算したS&P 500連動ETFを63評価日ごとに均等配分します。日次終値には市場ごとの時差があります。'
-          : `比較先は連動ETF（${result.benchmark_ticker}）のリターンです。`}
-        いずれも{result.currency}ベースで計算しています。
+        戦略は売買コスト控除後で、全系列を{result.currency}ベースで比較しています。
+        {requested.benchmarks?.includes('mixed') && '日米50/50はTOPIXとS&P 500の連動ETFを63評価日ごとに均等配分します。'}
+        {(requested.benchmarks?.includes('all_country') || requested.tickers.some((symbol) => symbol.startsWith('FUND:'))) && '投資信託は分配金再投資ベースの基準価額で評価します。'}
       </p>
     </>
   )
 }
 
 function App() {
-  const [searchMarket, setSearchMarket] = useState<SearchMarket>('jp')
   const [config, setConfig] = useState<AnalysisConfig | null>(null)
   const [form, setForm] = useState<AnalysisForm | null>(null)
   const [configError, setConfigError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<AnalysisResponse | null>(null)
-  const market = config && form ? config.markets[form.market] : null
+  const marketId = form ? marketForSelection(form.selected) : 'jp'
+  const market = config?.markets[marketId]
+  const benchmarks = form?.benchmarks ?? (config ? [config.default_benchmarks[marketId]] : [])
 
   useEffect(() => {
     const controller = new AbortController()
     fetchConfig(controller.signal)
       .then((data) => {
-        const { tickers, ...defaults } = data.defaults
+        const { start_date, end_date, strategy, tickers } = data.defaults
         setConfig(data)
         setForm({
-          ...defaults,
-          tickersByMarket: {
-            jp: data.markets.jp.default_tickers,
-            us: data.markets.us.default_tickers,
-            mixed: data.markets.mixed.default_tickers,
-            [defaults.market]: tickers,
-          },
+          start_date,
+          end_date,
+          strategy,
+          selected: tickers.map((symbol) => ({ symbol, name: symbol })),
+          benchmarks: null,
         })
       })
       .catch((reason: unknown) => {
@@ -183,20 +200,20 @@ function App() {
       return
     }
 
-    const { tickersByMarket, ...request } = form
-    const tickers = tickersByMarket[request.market]
+    const { selected, start_date, end_date, strategy } = form
+    const tickers = selected.map(({ symbol }) => symbol)
     if (tickers.length === 0 || tickers.length > config.max_tickers) {
       setError(`銘柄を1〜${config.max_tickers}件選択してください。`)
       return
     }
-    if (request.market === 'mixed' && new Set(tickers.map((symbol) => symbol.endsWith('.T'))).size !== 2) {
-      setError('日米混合では日本株と米国株をそれぞれ1銘柄以上選択してください。')
+    if (!benchmarks.length) {
+      setError('比較するベンチマークを1つ以上選択してください。')
       return
     }
 
     setBusy(true)
     try {
-      setResult(await analyze({ ...request, tickers }))
+      setResult(await analyze({ start_date, end_date, strategy, market: marketId, tickers, benchmarks }))
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -215,12 +232,12 @@ function App() {
           </span>
           QuantAlloc
         </div>
-        <span className="version">v0.32</span>
+        <span className="version">v0.33</span>
       </header>
       <main>
         <div className="intro">
           <h1>ポートフォリオ分析</h1>
-          <p>日本株と米国株の配分戦略を検証し、ベンチマークと比較します。</p>
+          <p>日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。</p>
         </div>
         <div className="workspace">
           <section className="panel settings" aria-labelledby="settings-title">
@@ -240,36 +257,28 @@ function App() {
               <>
                 <form onSubmit={submit}>
                   <fieldset disabled={busy}>
-                    <label htmlFor="market">市場</label>
-                    <select
-                      id="market"
-                      value={form.market}
-                      onChange={(event) => updateForm({ market: event.target.value as MarketId })}
-                    >
-                      {Object.entries(config.markets).map(([id, item]) => (
-                        <option key={id} value={id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                    {form.market === 'mixed' && (
-                      <>
-                        <label htmlFor="search-market">銘柄を探す市場</label>
-                        <select id="search-market" value={searchMarket} onChange={(event) => setSearchMarket(event.target.value as SearchMarket)}>
-                          <option value="jp">日本株</option>
-                          <option value="us">米国株</option>
-                        </select>
-                      </>
-                    )}
                     <SymbolPicker
-                      key={`${form.market}:${searchMarket}`}
-                      market={form.market === 'mixed' ? searchMarket : form.market}
-                      selected={form.tickersByMarket[form.market]}
+                      selected={form.selected}
                       limit={config.max_tickers}
-                      onChange={(symbols) => updateForm({
-                        tickersByMarket: { ...form.tickersByMarket, [form.market]: symbols },
-                      })}
+                      onChange={(selected) => updateForm({ selected })}
                     />
+                    <fieldset className="benchmark-options">
+                      <legend>ベンチマーク</legend>
+                      {(Object.keys(config.benchmarks) as BenchmarkId[]).map((id) => (
+                        <label key={id}>
+                          <input
+                            type="checkbox"
+                            checked={benchmarks.includes(id)}
+                            onChange={(event) => updateForm({
+                              benchmarks: event.currentTarget.checked
+                                ? [...benchmarks, id]
+                                : benchmarks.filter((item) => item !== id),
+                            })}
+                          />
+                          {config.benchmarks[id].label}
+                        </label>
+                      ))}
+                    </fieldset>
                     <label htmlFor="strategy">戦略</label>
                     <select
                       id="strategy"
@@ -312,10 +321,6 @@ function App() {
                     <dd>{market.currency}</dd>
                   </div>
                   <div>
-                    <dt>ベンチマーク</dt>
-                    <dd>{market.benchmark_label} ({market.benchmark_ticker})</dd>
-                  </div>
-                  <div>
                     <dt>学習期間</dt>
                     <dd>{form.strategy === 'equal_weight' ? '不要' : `${config.estimation_window}営業日`}</dd>
                   </div>
@@ -328,14 +333,11 @@ function App() {
                     <dd>{config.transaction_cost_bps} bps</dd>
                   </div>
                 </dl>
-                {form.market === 'mixed' && (
-                  <p className="muted">日米共通の取引日で評価します。米国株とS&P 500は円換算し、比較基準はTOPIXとS&P 500を50%ずつ配分します。</p>
-                )}
               </>
             )}
           </section>
           <section className="panel results" aria-labelledby="results-title" aria-busy={busy}>
-            <h2 id="results-title">{market ? `${market.benchmark_label}との比較` : '分析結果'}</h2>
+            <h2 id="results-title">分析結果</h2>
             {error && (
               <p className="error" role="alert">
                 {error}
@@ -349,7 +351,7 @@ function App() {
             {!result && !busy && !error && (
               <p className="empty">分析を実行すると、採点・成績比較・累積リターンを表示します。</p>
             )}
-            {result && <Result result={result} />}
+            {result && form && <Result result={result} selected={form.selected} />}
           </section>
         </div>
       </main>

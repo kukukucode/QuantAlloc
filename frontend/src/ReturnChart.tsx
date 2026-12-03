@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from 'chart.js'
 import { useEffect, useRef } from 'react'
-import type { AnalysisResponse } from './api'
+import type { AnalysisResponse, BenchmarkId } from './api'
 
 Chart.register(
   CategoryScale,
@@ -24,10 +24,18 @@ Chart.register(
 type ReturnChartProps = {
   points: AnalysisResponse['cumulative_returns']
   strategyLabel: string
-  benchmarkLabel: string
+  benchmarks: AnalysisResponse['benchmarks']
 }
 
-export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: ReturnChartProps) {
+const benchmarkStyles: Record<BenchmarkId, { color: string; dash: number[] }> = {
+  topix: { color: '--chart-benchmark', dash: [6, 4] },
+  sp500: { color: '--chart-amber', dash: [2, 4] },
+  nikkei225: { color: '--chart-rose', dash: [10, 4] },
+  all_country: { color: '--chart-blue', dash: [8, 3, 2, 3] },
+  mixed: { color: '--chart-slate', dash: [12, 3, 3, 3] },
+}
+
+export default function ReturnChart({ points, strategyLabel, benchmarks }: ReturnChartProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -35,7 +43,6 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
 
     const theme = getComputedStyle(canvas.current)
     const strategyColor = theme.getPropertyValue('--chart-strategy').trim()
-    const benchmarkColor = theme.getPropertyValue('--chart-benchmark').trim()
     const muted = theme.getPropertyValue('--muted').trim()
     const grid = theme.getPropertyValue('--line').trim()
     const chart = new Chart(canvas.current, {
@@ -49,13 +56,20 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
             borderColor: strategyColor,
             backgroundColor: strategyColor,
           },
-          {
-            label: benchmarkLabel,
-            data: points.map((point) => point.benchmark * 100),
-            borderColor: benchmarkColor,
-            backgroundColor: benchmarkColor,
-            borderDash: [6, 4],
-          },
+          ...benchmarks.map(({ id, label }) => {
+            const style = benchmarkStyles[id]
+            const color = theme.getPropertyValue(style.color).trim()
+            return {
+              label,
+              data: points.map((point) => {
+                const value = point.benchmarks[id]
+                return value === undefined ? null : value * 100
+              }),
+              borderColor: color,
+              backgroundColor: color,
+              borderDash: style.dash,
+            }
+          }),
         ],
       },
       options: {
@@ -85,14 +99,14 @@ export default function ReturnChart({ points, strategyLabel, benchmarkLabel }: R
     })
 
     return () => chart.destroy()
-  }, [points, strategyLabel, benchmarkLabel])
+  }, [points, strategyLabel, benchmarks])
 
   return (
     <div className="chart">
       <canvas
         ref={canvas}
         role="img"
-        aria-label={`${strategyLabel} と ${benchmarkLabel} の累積リターン`}
+        aria-label={`${strategyLabel} と ${benchmarks.map(({ label }) => label).join('、')} の累積リターン`}
       />
     </div>
   )

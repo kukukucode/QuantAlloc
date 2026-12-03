@@ -80,6 +80,10 @@ def test_api_uses_prior_training_for_short_evaluation(
         {"market": "mixed", "tickers": ["AAPL", "MSFT"]},
         {"market": "mixed", "tickers": ["7203", "6758.T"]},
         {"market": "mixed", "tickers": ["AAPL", "7203", "7203.T"]},
+        {"market": "us", "tickers": ["FUND:253425"]},
+        {"tickers": ["FUND:000000"]},
+        {"benchmarks": ["topix", "topix"]},
+        {"benchmarks": []},
         {"tickers": ["7203", "7203.t"]},
         {"tickers": []},
         {"tickers": [str(7200 + index) for index in range(api.MAX_TICKERS + 1)]},
@@ -292,10 +296,78 @@ def test_mixed_portfolio_values_assets_and_benchmark_in_yen(monkeypatch):
         "2024-09-09",
     ]
     assert payload["skipped_sessions"] == 1
+    assert payload["missing_quotes"] == {"2024-09-06": ["USD/JPY", "AAPL", "VOO"]}
     assert payload["score"] is None
     # Across the separate holidays, Toyota gained 10% and Apple 21% in yen.
     assert payload["performance"][0]["period_return"] == pytest.approx(0.155)
     assert payload["performance"][1]["period_return"] == pytest.approx(0.05)
+
+
+def test_unified_search_keeps_available_sources_when_one_fails(monkeypatch):
+    def fail(query):
+        raise OSError("search provider unavailable")
+
+    monkeypatch.setattr(api, "search_japanese_symbols", fail)
+    monkeypatch.setattr(
+        api, "search_us_symbols", lambda query: [api.SymbolMatch("VTI", query)]
+    )
+    response = call_api("GET", "/api/instruments", params={"q": " オルカン "})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["matches"]["jp"] == []
+    assert result["matches"]["us"] == [{"symbol": "VTI", "name": "オルカン"}]
+    assert result["matches"]["fund"][0]["symbol"] == "FUND:253425"
+    assert result["unavailable_markets"] == ["jp"]
+
+
+def test_fund_and_us_equity_with_multiple_benchmarks_and_missing_quote(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=140)
+    moves = pd.Series([0, 1, 2, 1, 3] * 28, index=dates)
+    growth = pd.Series(range(len(dates)), index=dates) + moves
+    nav = 100 + growth * 0.7
+    stock = 100 + growth
+    stock.iloc[80] = float("nan")
+    prices = pd.DataFrame(
+        {
+            "AAPL": stock,
+            "1306.T": 100 + growth * 0.20,
+            "VOO": 100 + growth * 0.45,
+            api.USDJPY_TICKER: 150 + growth * 0.05,
+        },
+        index=dates,
+    )
+    monkeypatch.setattr(api, "fetch_prices", lambda tickers, *a, **k: prices[tickers])
+    monkeypatch.setattr(api, "fetch_fund_prices", lambda symbol, *a: nav.rename(symbol))
+    response = call_api(
+        "POST",
+        "/api/analysis",
+        json={
+            "market": "mixed",
+            "tickers": ["FUND:253425", "AAPL"],
+            "benchmarks": ["all_country", "sp500", "topix"],
+            "strategy": "equal_weight",
+            "start_date": dates[1].date().isoformat(),
+            "end_date": dates[-1].date().isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["currency"] == "JPY"
+    assert data["evaluation"]["observations"] == 138
+    assert data["missing_quotes"] == {dates[80].date().isoformat(): ["AAPL"]}
+    assert data["annualized_metrics_available"]
+    assert all(benchmark["score"] is not None for benchmark in data["benchmarks"])
+    assert list(data["cumulative_returns"][-1]["benchmarks"]) == [
+        "all_country",
+        "sp500",
+        "topix",
+    ]
+    values = data["cumulative_returns"][-1]["benchmarks"]
+    assert values["all_country"] == pytest.approx(nav.iloc[-1] / nav.iloc[0] - 1)
+    usd_benchmark = prices["VOO"] * prices[api.USDJPY_TICKER]
+    assert values["sp500"] == pytest.approx(
+        usd_benchmark.iloc[-1] / usd_benchmark.iloc[0] - 1
+    )
 
 
 def test_api_serializes_undefined_sharpe_as_null(

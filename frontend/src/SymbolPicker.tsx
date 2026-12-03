@@ -1,32 +1,38 @@
 import { useEffect, useRef, useState } from 'react'
-import { searchSymbols, type SearchMarket, type SymbolMatch } from './api'
+import { searchInstruments, type InstrumentKind, type InstrumentSearchResult, type SymbolMatch } from './api'
+
+const kinds = ['jp', 'us', 'fund'] as const
+const labels: Record<InstrumentKind, string> = { jp: '日本株', us: '米国株', fund: '国内投資信託' }
 
 type SymbolPickerProps = {
-  market: SearchMarket
-  selected: string[]
+  selected: SymbolMatch[]
   limit: number
-  onChange: (symbols: string[]) => void
+  onChange: (symbols: SymbolMatch[]) => void
 }
 
 type SearchResult =
-  | { matches: SymbolMatch[]; error?: never }
-  | { error: string; matches?: never }
+  | { data: InstrumentSearchResult; error?: never }
+  | { error: string; data?: never }
 
-export default function SymbolPicker({ market, selected, limit, onChange }: SymbolPickerProps) {
+export default function SymbolPicker({ selected, limit, onChange }: SymbolPickerProps) {
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SearchResult | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const query = input.trim()
   const canSearch = query.length >= 2
   const atLimit = selected.length >= limit
+  const selectedSymbols = new Set(selected.map(({ symbol }) => symbol))
+  const resultGroups = result?.data
+    ? kinds.flatMap((kind) => result.data.matches[kind].length ? [{ kind, matches: result.data.matches[kind] }] : [])
+    : []
 
   useEffect(() => {
     if (!canSearch || atLimit) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      searchSymbols(market, query, controller.signal)
-        .then((matches) => {
-          if (!controller.signal.aborted) setResult({ matches })
+      searchInstruments(query, controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted) setResult({ data })
         })
         .catch((reason: unknown) => {
           if (controller.signal.aborted) return
@@ -37,11 +43,11 @@ export default function SymbolPicker({ market, selected, limit, onChange }: Symb
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [market, query, canSearch, atLimit])
+  }, [query, canSearch, atLimit])
 
-  function add(symbol: string) {
-    if (atLimit || selected.includes(symbol)) return
-    onChange([...selected, symbol])
+  function add(match: SymbolMatch) {
+    if (atLimit || selectedSymbols.has(match.symbol)) return
+    onChange([...selected, match])
     setInput('')
     setResult(null)
     searchInput.current?.focus()
@@ -60,7 +66,7 @@ export default function SymbolPicker({ market, selected, limit, onChange }: Symb
         disabled={atLimit}
         aria-describedby="symbol-note"
         aria-controls="symbol-matches"
-        placeholder={market === 'jp' ? '例 トヨタ、7203' : '例 Apple、AAPL'}
+        placeholder="例 トヨタ、AAPL、オルカン"
         onChange={(event) => {
           if (event.target.value.trim() !== query) setResult(null)
           setInput(event.target.value)
@@ -74,28 +80,42 @@ export default function SymbolPicker({ market, selected, limit, onChange }: Symb
       </p>
       <div id="symbol-matches" aria-busy={canSearch && !atLimit && !result}>
         {canSearch && !atLimit && (
-          result?.matches?.length ? (
-            <ul className="symbol-matches" aria-label="検索結果">
-              {result.matches.map(({ symbol, name }) => (
-                <li key={symbol}>
-                  <button
-                    type="button"
-                    className="symbol-option"
-                    disabled={selected.includes(symbol)}
-                    onClick={() => add(symbol)}
-                  >
-                    <strong>{symbol}</strong>
-                    <span>{name}</span>
-                    {selected.includes(symbol) && <small>追加済み</small>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="field-note symbol-status" role={result?.error ? 'alert' : 'status'}>
-              {result?.error ?? (result ? '一致する銘柄がありません。' : '検索中…')}
-            </p>
-          )
+          <>
+            {result?.data?.unavailable_markets.length ? (
+              <p className="field-note symbol-status" role="status">
+                {result.data.unavailable_markets.map((kind) => labels[kind]).join('・')}の候補を取得できませんでした。
+              </p>
+            ) : null}
+            {resultGroups.length ? (
+              <div className="symbol-matches" aria-label="検索結果">
+                {resultGroups.map(({ kind, matches }) => (
+                  <section key={kind} aria-label={labels[kind]}>
+                    <h3 className="symbol-group-title">{labels[kind]}</h3>
+                    <ul>
+                      {matches.map((match) => (
+                        <li key={match.symbol}>
+                          <button
+                            type="button"
+                            className="symbol-option"
+                            disabled={selectedSymbols.has(match.symbol)}
+                            onClick={() => add(match)}
+                          >
+                            <strong>{match.symbol.replace(/^FUND:/, '')}</strong>
+                            <span>{match.name}</span>
+                            {selectedSymbols.has(match.symbol) && <small>追加済み</small>}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <p className="field-note symbol-status" role={result?.error ? 'alert' : 'status'}>
+                {result?.error ?? (result ? '一致する銘柄がありません。' : '検索中…')}
+              </p>
+            )}
+          </>
         )}
       </div>
       <div className="symbol-selection">
@@ -109,14 +129,14 @@ export default function SymbolPicker({ market, selected, limit, onChange }: Symb
         </div>
         {selected.length > 0 && (
           <ul className="symbol-chips" aria-label="選択中の銘柄">
-            {selected.map((symbol) => (
+            {selected.map(({ symbol, name }) => (
               <li key={symbol}>
                 <button
                   type="button"
-                  aria-label={`${symbol} を削除`}
-                  onClick={() => onChange(selected.filter((item) => item !== symbol))}
+                  aria-label={`${symbol.startsWith('FUND:') ? name : symbol} を削除`}
+                  onClick={() => onChange(selected.filter((item) => item.symbol !== symbol))}
                 >
-                  {symbol} <span aria-hidden="true">×</span>
+                  {symbol.startsWith('FUND:') ? name : symbol} <span aria-hidden="true">×</span>
                 </button>
               </li>
             ))}

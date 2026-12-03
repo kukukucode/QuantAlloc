@@ -1,7 +1,12 @@
-export type SearchMarket = 'jp' | 'us'
-export type MarketId = SearchMarket | 'mixed'
+export type MarketId = 'jp' | 'us' | 'mixed'
+export type InstrumentKind = 'jp' | 'us' | 'fund'
+export type BenchmarkId = 'topix' | 'sp500' | 'nikkei225' | 'all_country' | 'mixed'
 
 export type SymbolMatch = { symbol: string; name: string }
+export type InstrumentSearchResult = {
+  matches: Record<InstrumentKind, SymbolMatch[]>
+  unavailable_markets: ('jp' | 'us')[]
+}
 
 export type AnalysisRequest = {
   start_date: string
@@ -9,6 +14,7 @@ export type AnalysisRequest = {
   strategy: string
   market: MarketId
   tickers: string[]
+  benchmarks: BenchmarkId[] | null
 }
 
 export type AnalysisConfig = {
@@ -21,6 +27,8 @@ export type AnalysisConfig = {
     benchmark_label: string
     default_tickers: string[]
   }>
+  benchmarks: Record<BenchmarkId, { label: string; symbols: string[] }>
+  default_benchmarks: Record<MarketId, BenchmarkId>
   max_tickers: number
   estimation_window: number
   holding_period: number
@@ -56,9 +64,11 @@ export type AnalysisResponse = {
   entry_dates: Record<string, string>
   unavailable_tickers: string[]
   skipped_sessions: number
+  missing_quotes: Record<string, string[]>
   performance: PerformanceRow[]
   score: PortfolioScore | null
-  cumulative_returns: { date: string; strategy: number; benchmark: number }[]
+  benchmarks: { id: BenchmarkId; label: string; score: PortfolioScore | null }[]
+  cumulative_returns: { date: string; strategy: number; benchmarks: Partial<Record<BenchmarkId, number>> }[]
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -85,9 +95,9 @@ export function fetchConfig(signal: AbortSignal) {
   return requestJson<AnalysisConfig>('/api/config', { signal })
 }
 
-export function searchSymbols(market: SearchMarket, query: string, signal: AbortSignal) {
-  const params = new URLSearchParams({ market, q: query })
-  return requestJson<SymbolMatch[]>(`/api/symbols?${params}`, { signal })
+export function searchInstruments(query: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ q: query })
+  return requestJson<InstrumentSearchResult>(`/api/instruments?${params}`, { signal })
 }
 
 export function analyze(request: AnalysisRequest) {
