@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { AnalysisResponse, ScoreMetric } from './api'
 
 const labels: Record<ScoreMetric, string> = {
@@ -17,21 +18,24 @@ function scoreUnavailable(result: AnalysisResponse) {
   if (result.applied_strategy !== result.requested.strategy) {
     return '学習履歴が足りないため、選んだ戦略は採点できません。'
   }
-  if (result.skipped_sessions || result.unavailable_tickers.length) {
-    return '株価データが不足しているため、採点できません。'
+  if (result.unavailable_tickers.length) {
+    return '一部の銘柄の価格データが不足しているため、採点できません。'
   }
   return 'シャープレシオなど、採点に必要な指標を算出できませんでした。'
 }
 
 export default function PortfolioScore({ result }: { result: AnalysisResponse }) {
-  const { score, benchmark_label: benchmark } = result
+  const [benchmarkId, setBenchmarkId] = useState('')
+  const benchmark = result.benchmarks.find(({ id }) => id === benchmarkId) ?? result.benchmarks[0]
+  if (!benchmark) return null
+  const { score, label } = benchmark
 
   return (
     <section className="score-card" aria-labelledby="portfolio-score-title">
       <div className="score-heading">
         <div>
           <h3 id="portfolio-score-title">ポートフォリオ採点</h3>
-          <p className="muted">{benchmark}との比較</p>
+          {result.benchmarks.length === 1 && <p className="muted">{label}との比較</p>}
         </div>
         {score && (
           <p className="score-total">
@@ -39,6 +43,14 @@ export default function PortfolioScore({ result }: { result: AnalysisResponse })
           </p>
         )}
       </div>
+      {result.benchmarks.length > 1 && (
+        <label className="score-benchmark">
+          採点の比較先
+          <select value={benchmark.id} onChange={(event) => setBenchmarkId(event.target.value)}>
+            {result.benchmarks.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+      )}
       {score ? (
         <>
           <meter className="score-meter" min={0} max={100} value={score.total} aria-labelledby="portfolio-score-title" />

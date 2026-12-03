@@ -1,16 +1,20 @@
 """HTTP interface for the single-strategy QuantAlloc dashboard."""
 
+import asyncio
 import logging
 import math
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
 import numpy as np
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from src.dashboard_settings import DashboardSettings
 from src.data_provider import fetch_prices
+from src.fund_data import FUND_NAMES, fetch_fund_prices, search_funds
 from src.metrics import (
     annualized_volatility,
     cagr,
@@ -37,9 +41,11 @@ from src.symbol_search import (
 from src.web_analysis import NoEvaluationData, run_web_analysis
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="QuantAlloc", version="0.32")
+app = FastAPI(title="QuantAlloc", version="0.33")
 SearchMarket = Literal["jp", "us"]
+InstrumentKind = Literal["jp", "us", "fund"]
 MarketId = Literal["jp", "us", "mixed"]
+BenchmarkId = Literal["topix", "sp500", "nikkei225", "all_country", "mixed"]
 MAX_TICKERS = 15
 MIN_ANNUALIZED_OBSERVATIONS = 126
 USDJPY_TICKER = "JPY=X"
@@ -79,6 +85,25 @@ MARKETS["mixed"] = MarketConfig(
 )
 
 
+class BenchmarkConfig(BaseModel):
+    label: str
+    symbols: list[str]
+
+
+BENCHMARKS: dict[BenchmarkId, BenchmarkConfig] = {
+    "topix": BenchmarkConfig(label="TOPIX", symbols=[BENCHMARK_TICKER]),
+    "sp500": BenchmarkConfig(label="S&P 500", symbols=["VOO"]),
+    "nikkei225": BenchmarkConfig(label="日経平均", symbols=["1321.T"]),
+    "all_country": BenchmarkConfig(label="オール・カントリー", symbols=["FUND:253425"]),
+    "mixed": BenchmarkConfig(label="日米50/50", symbols=[BENCHMARK_TICKER, "VOO"]),
+}
+DEFAULT_BENCHMARKS: dict[MarketId, BenchmarkId] = {
+    "jp": "topix",
+    "us": "sp500",
+    "mixed": "mixed",
+}
+
+
 class DateRange(BaseModel):
     start_date: date
     end_date: date
@@ -92,6 +117,9 @@ class AnalysisRequest(DateRange):
     tickers: list[str] | None = Field(
         default=None, min_length=1, max_length=MAX_TICKERS
     )
+    benchmarks: list[BenchmarkId] | None = Field(
+        default=None, min_length=1, max_length=len(BENCHMARKS)
+    )
 
 
 class AnalysisConfig(BaseModel):
@@ -100,6 +128,8 @@ class AnalysisConfig(BaseModel):
     benchmark_ticker: str
     asset_count: int
     markets: dict[MarketId, MarketConfig]
+    benchmarks: dict[BenchmarkId, BenchmarkConfig]
+    default_benchmarks: dict[MarketId, BenchmarkId]
     max_tickers: int
     estimation_window: int
     holding_period: int
@@ -124,6 +154,13 @@ class ReturnPoint(BaseModel):
     date: date
     strategy: FiniteFloat
     benchmark: FiniteFloat
+    benchmarks: dict[BenchmarkId, FiniteFloat]
+
+
+class BenchmarkComparison(BaseModel):
+    id: BenchmarkId
+    label: str
+    score: PortfolioScore | None
 
 
 class AnalysisResponse(BaseModel):
@@ -138,9 +175,20 @@ class AnalysisResponse(BaseModel):
     entry_dates: dict[str, date]
     unavailable_tickers: list[str]
     skipped_sessions: int
+    missing_quotes: dict[date, list[str]]
     performance: list[PerformanceRow]
     score: PortfolioScore | None
+    benchmarks: list[BenchmarkComparison]
     cumulative_returns: list[ReturnPoint]
+
+
+class InstrumentSearchResult(BaseModel):
+    matches: dict[InstrumentKind, list[SymbolMatch]]
+    unavailable_markets: list[SearchMarket]
+
+
+def _is_yen_asset(symbol: str) -> bool:
+    return symbol.endswith(".T") or symbol in FUND_NAMES
 
 
 def _finite_or_none(value: float) -> float | None:
@@ -154,6 +202,11 @@ def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[s
     tickers = []
     for value in request.tickers:
         ticker = value.strip().upper()
+        if ticker.startswith("FUND:"):
+            if request.market == "us" or ticker not in FUND_NAMES:
+                raise HTTPException(422, "対応している国内投資信託を指定してください。")
+            tickers.append(ticker)
+            continue
         jp_code = ticker.removesuffix(".T")
         if request.market == "jp" or (
             request.market == "mixed"
@@ -176,12 +229,97 @@ def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[s
         raise HTTPException(422, "重複している銘柄を削除してください。")
     if (
         request.market == "mixed"
-        and len({ticker.endswith(".T") for ticker in tickers}) != 2
+        and len({_is_yen_asset(ticker) for ticker in tickers}) != 2
     ):
         raise HTTPException(
             422, "日米混合では日本株と米国株をそれぞれ1銘柄以上選択してください。"
         )
     return tickers
+
+
+def _combine_prices(
+    prices: pd.DataFrame, tickers: list[str], start: str, end: str
+) -> pd.DataFrame:
+    funds = []
+    for symbol in tickers:
+        if symbol in FUND_NAMES:
+            try:
+                funds.append(fetch_fund_prices(symbol, start, end))
+            except (ValueError, RuntimeError, OSError) as exc:
+                logger.warning("NAV retrieval failed for %s: %s", symbol, exc)
+    if funds:
+        prices = pd.concat([prices, *funds], axis=1).sort_index()
+    return prices.reindex(columns=tickers)
+
+
+def _load_analysis_prices(
+    request: AnalysisRequest,
+    tickers: list[str],
+    benchmark_assets: dict[BenchmarkId, list[str]],
+    start: str,
+    end: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, set[date], bool]:
+    benchmark_symbols = list(
+        dict.fromkeys(
+            symbol for symbols in benchmark_assets.values() for symbol in symbols
+        )
+    )
+    symbols = list(dict.fromkeys([*tickers, *benchmark_symbols]))
+    currencies = {_is_yen_asset(symbol) for symbol in symbols}
+    calendar_tickers = [
+        MARKETS["jp" if yen else "us"].benchmark_ticker
+        for yen in (True, False)
+        if yen in currencies
+    ]
+    listed_tickers = [symbol for symbol in tickers if symbol not in FUND_NAMES]
+    cross_market = len(currencies) == 2
+
+    if request.benchmarks is None and not cross_market:
+        assets = (
+            fetch_prices(listed_tickers, start, end, fill_missing=False)
+            if listed_tickers
+            else pd.DataFrame()
+        )
+        benchmark = fetch_prices(calendar_tickers, start, end, fill_missing=False)
+        prices = pd.concat(
+            [
+                assets.reindex(
+                    columns=[
+                        ticker for ticker in listed_tickers if ticker not in benchmark
+                    ]
+                ),
+                benchmark,
+            ],
+            axis=1,
+        )
+    else:
+        listed = [symbol for symbol in symbols if symbol not in FUND_NAMES]
+        query = list(dict.fromkeys([*listed, *calendar_tickers]))
+        if cross_market:
+            query.append(USDJPY_TICKER)
+        prices = fetch_prices(query, start, end, fill_missing=False)
+
+    prices = prices.where(np.isfinite(prices) & (prices > 0))
+    prices = prices.loc[prices[calendar_tickers].notna().all(axis=1)]
+    prices = _combine_prices(
+        prices, list(dict.fromkeys([*symbols, *prices.columns])), start, end
+    )
+    # Fund NAV is dated on the Japanese calendar. Use matching closes only.
+    prices = prices.loc[prices[calendar_tickers].notna().all(axis=1)]
+    missing_fx: set[date] = set()
+    if cross_market:
+        fx = prices[USDJPY_TICKER]
+        if len(fx) and not fx.loc[str(request.start_date) :].notna().any():
+            raise ValueError("no USD/JPY quotes on shared evaluation sessions")
+        missing_fx = {day.date() for day in fx.index[fx.isna()]}
+        base_is_yen = request.market != "us"
+        to_convert = [
+            symbol for symbol in symbols if _is_yen_asset(symbol) != base_is_yen
+        ]
+        prices[to_convert] = prices[to_convert].mul(
+            fx if base_is_yen else 1.0 / fx, axis=0
+        )
+    return prices[tickers], prices[benchmark_symbols], missing_fx, cross_market
 
 
 @app.get("/api/config")
@@ -198,6 +336,8 @@ def configuration() -> AnalysisConfig:
         benchmark_ticker=BENCHMARK_TICKER,
         asset_count=len(TICKERS),
         markets=MARKETS,
+        benchmarks=BENCHMARKS,
+        default_benchmarks=DEFAULT_BENCHMARKS,
         max_tickers=MAX_TICKERS,
         estimation_window=settings.estimation_window,
         holding_period=settings.holding_period,
@@ -224,6 +364,30 @@ def search_symbols(
         ) from exc
 
 
+@app.get("/api/instruments")
+async def search_instruments(
+    q: Annotated[str, Query(min_length=2, max_length=80)],
+) -> InstrumentSearchResult:
+    query = normalize_symbol_query(q)
+    if len(query) < 2:
+        raise HTTPException(422, "検索語は2文字以上入力してください。")
+    results = await asyncio.gather(
+        run_in_threadpool(search_japanese_symbols, query),
+        run_in_threadpool(search_us_symbols, query),
+        return_exceptions=True,
+    )
+    matches: dict[InstrumentKind, list[SymbolMatch]] = {"fund": search_funds(query)}
+    unavailable: list[SearchMarket] = []
+    for market, result in zip(("jp", "us"), results):
+        if isinstance(result, BaseException):
+            logger.warning("Symbol search failed for market %s: %s", market, result)
+            unavailable.append(market)
+            matches[market] = []
+        else:
+            matches[market] = result
+    return InstrumentSearchResult(matches=matches, unavailable_markets=unavailable)
+
+
 @app.post("/api/analysis")
 def analyze(request: AnalysisRequest) -> AnalysisResponse:
     """Analyze the selected market and portfolio over inclusive dates."""
@@ -234,45 +398,33 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
 
     market = MARKETS[request.market]
     tickers = _normalize_tickers(request, market)
+    benchmark_ids = request.benchmarks or [DEFAULT_BENCHMARKS[request.market]]
+    if len(set(benchmark_ids)) != len(benchmark_ids):
+        raise HTTPException(422, "同じベンチマークを重複して選択できません。")
+    benchmark_assets = {key: BENCHMARKS[key].symbols for key in benchmark_ids}
     lookback_days = 31 if request.strategy == "equal_weight" else 1095
     start = date.fromordinal(
         max(1, request.start_date.toordinal() - lookback_days)
     ).isoformat()
     end_exclusive = (request.end_date + timedelta(days=1)).isoformat()
     try:
-        if request.market == "mixed":
-            jp_index = MARKETS["jp"].benchmark_ticker
-            us_index = MARKETS["us"].benchmark_ticker
-            symbols = list(dict.fromkeys([*tickers, jp_index, us_index, USDJPY_TICKER]))
-            prices = fetch_prices(symbols, start, end_exclusive, fill_missing=False)
-            prices = prices.where(np.isfinite(prices) & (prices > 0))
-            traded_in_both = prices[[jp_index, us_index]].notna().all(axis=1)
-            prices = prices.loc[traded_in_both]
-            fx = prices[USDJPY_TICKER]
-            if not fx.loc[str(request.start_date) :].notna().any():
-                raise ValueError("no USD/JPY quotes on shared evaluation sessions")
-            usd_tickers = [ticker for ticker in tickers if not ticker.endswith(".T")]
-            usd_columns = list(dict.fromkeys([*usd_tickers, us_index]))
-            prices[usd_columns] = prices[usd_columns].mul(fx, axis=0)
-            asset_prices = prices[tickers]
-            benchmark_prices = prices[[jp_index, us_index]]
-        else:
-            asset_prices = fetch_prices(
-                tickers, start, end_exclusive, fill_missing=False
+        asset_prices, benchmark_prices, missing_fx, cross_market = (
+            _load_analysis_prices(
+                request, tickers, benchmark_assets, start, end_exclusive
             )
-            benchmark_prices = fetch_prices(
-                [market.benchmark_ticker], start, end_exclusive, fill_missing=False
-            )[market.benchmark_ticker]
+        )
     except (ValueError, RuntimeError, OSError) as exc:
         logger.warning("Price retrieval failed: %s", exc)
         raise HTTPException(
-            502, "株価を取得できませんでした。銘柄コードと取得期間を確認してください。"
+            502,
+            "評価に必要な価格を取得できませんでした。銘柄、ベンチマーク、期間を確認してください。",
         ) from exc
 
     try:
         result = run_web_analysis(
             asset_prices,
             benchmark_prices,
+            benchmark_assets,
             request.strategy,
             request.start_date,
             request.end_date,
@@ -281,7 +433,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     except NoEvaluationData as exc:
         raise HTTPException(
             422,
-            "指定期間に比較できる日次リターンがありません。銘柄の取引開始日や株価の取得状況を確認してください。",
+            "指定期間に共通の日次リターンがありません。銘柄やベンチマークの価格履歴を確認してください。",
         ) from exc
     except (ValueError, RuntimeError) as exc:
         logger.warning("Analysis failed: %s", exc)
@@ -290,16 +442,16 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         ) from exc
 
     returns = result.returns
-    show_annualized = (
-        len(returns) >= MIN_ANNUALIZED_OBSERVATIONS and result.skipped_sessions == 0
-    )
+    show_annualized = len(returns) >= MIN_ANNUALIZED_OBSERVATIONS
     periods_per_year = 252
-    if show_annualized and request.market == "mixed":
+    if show_annualized and (cross_market or result.missing_quotes):
         intervals = len(returns) - 1
         span = (returns.index[-1] - returns.index[0]).days
         periods_per_year = max(1, round(intervals * 365.25 / span))
     cumulative = returns.apply(wealth_index) - 1.0
-    labels = (ANALYSIS_STRATEGY_LABELS[result.strategy], market.benchmark_label)
+    labels = [ANALYSIS_STRATEGY_LABELS[result.strategy]] + [
+        BENCHMARKS[key].label for key in benchmark_ids
+    ]
     performance = [
         PerformanceRow(
             label=label,
@@ -317,18 +469,30 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         )
         for label, (column, series) in zip(labels, returns.items())
     ]
-    score = (
-        score_portfolio(performance[0].model_dump(), performance[1].model_dump())
-        if show_annualized
+    score_available = (
+        show_annualized
         and result.strategy == request.strategy
         and not result.unavailable
-        else None
     )
+    portfolio_metrics = performance[0].model_dump()
+    comparisons = [
+        BenchmarkComparison(
+            id=key,
+            label=BENCHMARKS[key].label,
+            score=score_portfolio(portfolio_metrics, row.model_dump())
+            if score_available
+            else None,
+        )
+        for key, row in zip(benchmark_ids, performance[1:])
+    ]
+    primary = comparisons[0]
     return AnalysisResponse(
-        requested=request.model_copy(update={"tickers": tickers}),
+        requested=request.model_copy(
+            update={"tickers": tickers, "benchmarks": benchmark_ids}
+        ),
         applied_strategy=result.strategy,
-        benchmark_label=market.benchmark_label,
-        benchmark_ticker=market.benchmark_ticker,
+        benchmark_label=primary.label,
+        benchmark_ticker=" + ".join(BENCHMARKS[primary.id].symbols),
         currency=market.currency,
         evaluation=EvaluationWindow(
             start_date=returns.index[0].date(),
@@ -339,11 +503,21 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         minimum_annualized_observations=MIN_ANNUALIZED_OBSERVATIONS,
         entry_dates={ticker: day.date() for ticker, day in result.entry_dates.items()},
         unavailable_tickers=result.unavailable,
-        skipped_sessions=result.skipped_sessions,
+        skipped_sessions=len(result.missing_quotes),
+        missing_quotes={
+            day: (["USD/JPY", *symbols] if day in missing_fx else symbols)
+            for day, symbols in result.missing_quotes.items()
+        },
         performance=performance,
-        score=score,
+        score=primary.score,
+        benchmarks=comparisons,
         cumulative_returns=[
-            ReturnPoint(date=day.date(), strategy=strategy, benchmark=benchmark)
-            for day, strategy, benchmark in cumulative.itertuples()
+            ReturnPoint(
+                date=point[0].date(),
+                strategy=point[1],
+                benchmark=point[2],
+                benchmarks=dict(zip(benchmark_ids, point[2:])),
+            )
+            for point in cumulative.itertuples(name=None)
         ],
     )
