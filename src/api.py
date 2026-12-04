@@ -41,7 +41,7 @@ from src.symbol_search import (
 from src.web_analysis import NoEvaluationData, run_web_analysis
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="QuantAlloc", version="0.33")
+app = FastAPI(title="QuantAlloc", version="0.34")
 SearchMarket = Literal["jp", "us"]
 InstrumentKind = Literal["jp", "us", "fund"]
 MarketId = Literal["jp", "us", "mixed"]

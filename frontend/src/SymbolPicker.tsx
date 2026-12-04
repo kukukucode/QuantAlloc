@@ -66,7 +66,7 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
         disabled={atLimit}
         aria-describedby="symbol-note"
         aria-controls="symbol-matches"
-        placeholder="例 トヨタ、AAPL、オルカン"
+        placeholder="例 トヨタ、アップル、オルカン"
         onChange={(event) => {
           if (event.target.value.trim() !== query) setResult(null)
           setInput(event.target.value)

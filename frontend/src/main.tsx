@@ -232,7 +232,7 @@ function App() {
           </span>
           QuantAlloc
         </div>
-        <span className="version">v0.33</span>
+        <span className="version">v0.34</span>
       </header>
       <main>
         <div className="intro">
