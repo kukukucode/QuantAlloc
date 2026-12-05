@@ -9,6 +9,7 @@ import pandas as pd
 
 from src.fast_backend import simulate_holding_period
 from src.hrp import hierarchical_risk_parity_weights
+from src.liquidity import blended_cost_rate
 from src.black_litterman import implied_equilibrium_returns
 from src.covariance import VALID_COVARIANCE_METHODS, estimate_covariance
 from src.optimization import (
@@ -154,6 +155,47 @@ def _validate_backtest_inputs(
     return validated.copy()
 
 
+def _validate_cost_rates(
+    cost_rates: pd.DataFrame | None,
+    validated: pd.DataFrame,
+) -> pd.DataFrame | None:
+    """Align optional per-asset cost rates to the validated returns.
+
+    The rate in force on each return date is the most recent estimate
+    on or before that date (forward-filled across the union of both
+    indexes), so pricing a rebalance never reads an estimate produced
+    inside its own holding period. Missing estimates stay NaN here
+    and fall back to the flat transaction_cost_rate when a rebalance
+    is priced.
+    """
+    if cost_rates is None:
+        return None
+    if not isinstance(cost_rates, pd.DataFrame) or cost_rates.empty:
+        raise ValueError("cost_rates must be a non-empty DataFrame")
+    if not isinstance(cost_rates.index, pd.DatetimeIndex):
+        raise TypeError("cost_rates must use a DatetimeIndex")
+    if cost_rates.columns.has_duplicates:
+        raise ValueError("cost_rates columns must be unique")
+    if set(cost_rates.columns) != set(validated.columns):
+        raise ValueError("cost_rates columns must match asset_returns columns")
+
+    try:
+        numeric = cost_rates.apply(pd.to_numeric, errors="raise").astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("cost_rates must be numeric") from exc
+
+    values = numeric.to_numpy()
+    if np.isinf(values).any():
+        raise ValueError("cost_rates must not contain infinite values")
+    present = values[~np.isnan(values)]
+    if (present < 0.0).any() or (present >= 1.0).any():
+        raise ValueError("cost_rates must be between 0.0 and 1.0")
+
+    numeric = numeric.reindex(columns=validated.columns)
+    aligned = numeric.reindex(validated.index.union(numeric.index)).ffill()
+    return aligned.reindex(validated.index)
+
+
 def _calculate_weights(
     training_returns: pd.DataFrame,
     strategy: str,
@@ -234,6 +276,7 @@ def walk_forward_backtest(
     black_litterman: BlackLittermanConfig | BlackLittermanProvider | None = None,
     include_partial_period: bool = False,
     asset_entry_dates: dict[str, pd.Timestamp] | None = None,
+    cost_rates: pd.DataFrame | None = None,
     _covariance_cache: dict[tuple[int, int, str], pd.DataFrame] | None = None,
 ) -> BacktestResult:
     """Run a rolling, fixed-holding-period out-of-sample backtest.
@@ -247,6 +290,13 @@ def walk_forward_backtest(
     portfolio value or more; the net portfolio must remain investable.
     With entry dates, zero-training Equal Weight also rebalances when an
     asset first becomes eligible. Dates refer to the end of its first return.
+
+    When cost_rates is given (see src.liquidity.estimate_cost_rates),
+    each rebalance is priced at the turnover-weighted blend of the
+    per-asset rates in force at the end of its training window
+    instead of the flat transaction_cost_rate. Assets without an
+    estimate on that date fall back to transaction_cost_rate, which
+    therefore remains the base rate of the liquidity model.
     """
     validated = _validate_backtest_inputs(
         asset_returns,
@@ -258,6 +308,7 @@ def walk_forward_backtest(
         covariance_method,
         include_partial_period=include_partial_period,
     )
+    aligned_cost_rates = _validate_cost_rates(cost_rates, validated)
     if asset_entry_dates is not None and (
         strategy != "equal_weight"
         or estimation_window != 0
@@ -344,7 +395,20 @@ def walk_forward_backtest(
         else:
             before_rebalance = previous_ending_weights
             turnover = float((weights - before_rebalance).abs().sum())
-        transaction_cost = turnover * transaction_cost_rate
+        if aligned_cost_rates is None or turnover == 0.0:
+            transaction_cost = turnover * transaction_cost_rate
+        else:
+            # Price the trade with the latest per-asset estimates
+            # known at the end of the training window (the row just
+            # before the holding period starts), never a row from
+            # inside the holding period. Assets without an estimate
+            # fall back to the flat base rate.
+            latest_rates = aligned_cost_rates.iloc[
+                test_start_position - 1
+            ].fillna(transaction_cost_rate)
+            transaction_cost = turnover * blended_cost_rate(
+                (weights - before_rebalance).abs(), latest_rates
+            )
         if transaction_cost >= 1.0:
             raise ValueError(
                 "transaction costs must be less than portfolio value "

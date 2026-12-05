@@ -410,6 +410,188 @@ def test_default_covariance_method_matches_explicit_sample(
     pd.testing.assert_series_equal(default.net_returns, explicit.net_returns)
 
 
+def _flat_returns(periods: int = 6) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"A": [0.0] * periods, "B": [0.0] * periods},
+        index=pd.bdate_range("2024-01-01", periods=periods),
+    )
+
+
+def _full_switch_targets():
+    return iter([
+        pd.Series({"A": 0.0, "B": 1.0}),
+        pd.Series({"A": 1.0, "B": 0.0}),
+    ])
+
+
+def test_cost_rates_blend_per_asset_rates(monkeypatch) -> None:
+    targets = _full_switch_targets()
+    monkeypatch.setattr(
+        "src.backtest._calculate_weights", lambda *args: next(targets)
+    )
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [0.01] * 6, "B": [0.03] * 6}, index=returns.index
+    )
+
+    result = walk_forward_backtest(
+        returns,
+        "maximum_sharpe",
+        estimation_window=2,
+        holding_period=2,
+        cost_rates=cost_rates,
+    )
+
+    # The second rebalance fully switches B -> A (turnover 2.0), so
+    # the blended rate is (1*0.01 + 1*0.03) / 2 = 0.02.
+    assert result.turnover.iloc[1] == pytest.approx(2.0)
+    assert result.transaction_costs.iloc[0] == pytest.approx(0.0)
+    assert result.transaction_costs.iloc[1] == pytest.approx(2.0 * 0.02)
+
+
+def test_cost_rates_are_read_at_training_end_not_holding_period(
+    monkeypatch,
+) -> None:
+    targets = _full_switch_targets()
+    monkeypatch.setattr(
+        "src.backtest._calculate_weights", lambda *args: next(targets)
+    )
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [0.001] * 6, "B": [0.001] * 6}, index=returns.index
+    )
+    # The second rebalance starts at position 4; its training window
+    # ends at position 3. Rates inside the holding period (positions
+    # 4-5) must not leak into the price of that trade.
+    cost_rates.iloc[3] = [0.01, 0.03]
+    cost_rates.iloc[4:] = [0.40, 0.40]
+
+    result = walk_forward_backtest(
+        returns,
+        "maximum_sharpe",
+        estimation_window=2,
+        holding_period=2,
+        cost_rates=cost_rates,
+    )
+
+    assert result.transaction_costs.iloc[1] == pytest.approx(2.0 * 0.02)
+
+
+def test_cost_rates_nan_falls_back_to_flat_rate(monkeypatch) -> None:
+    targets = _full_switch_targets()
+    monkeypatch.setattr(
+        "src.backtest._calculate_weights", lambda *args: next(targets)
+    )
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [np.nan] * 6, "B": [0.03] * 6}, index=returns.index
+    )
+
+    result = walk_forward_backtest(
+        returns,
+        "maximum_sharpe",
+        estimation_window=2,
+        holding_period=2,
+        transaction_cost_rate=0.001,
+        cost_rates=cost_rates,
+    )
+
+    # A has no estimate, so it is priced at the flat base rate:
+    # blended = (1*0.001 + 1*0.03) / 2.
+    assert result.transaction_costs.iloc[1] == pytest.approx(2.0 * 0.0155)
+
+
+def test_cost_rates_uniform_match_flat_rate() -> None:
+    index = pd.bdate_range("2024-01-01", periods=6)
+    returns = pd.DataFrame(
+        {
+            "A": [0.0, 0.0, 0.10, 0.0, 0.0, 0.0],
+            "B": [0.0, 0.0, 0.00, 0.0, 0.0, 0.0],
+        },
+        index=index,
+    )
+    cost_rates = pd.DataFrame(0.01, index=index, columns=returns.columns)
+
+    flat = walk_forward_backtest(
+        returns,
+        "equal_weight",
+        estimation_window=2,
+        holding_period=2,
+        transaction_cost_rate=0.01,
+    )
+    blended = walk_forward_backtest(
+        returns,
+        "equal_weight",
+        estimation_window=2,
+        holding_period=2,
+        transaction_cost_rate=0.01,
+        cost_rates=cost_rates,
+    )
+
+    pd.testing.assert_series_equal(
+        flat.transaction_costs, blended.transaction_costs
+    )
+    pd.testing.assert_series_equal(flat.net_returns, blended.net_returns)
+
+
+def test_cost_rates_reject_mismatched_columns() -> None:
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [0.01] * 6, "C": [0.01] * 6}, index=returns.index
+    )
+
+    with pytest.raises(ValueError, match="cost_rates columns must match"):
+        walk_forward_backtest(
+            returns,
+            "equal_weight",
+            estimation_window=2,
+            holding_period=2,
+            cost_rates=cost_rates,
+        )
+
+
+@pytest.mark.parametrize("bad_value", [1.5, -0.1, np.inf])
+def test_cost_rates_reject_invalid_values(bad_value: float) -> None:
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [0.01] * 6, "B": [0.01] * 6}, index=returns.index
+    )
+    cost_rates.iloc[2, 0] = bad_value
+
+    with pytest.raises(ValueError, match="cost_rates"):
+        walk_forward_backtest(
+            returns,
+            "equal_weight",
+            estimation_window=2,
+            holding_period=2,
+            cost_rates=cost_rates,
+        )
+
+
+def test_cost_rates_reject_costs_consuming_portfolio_value(
+    monkeypatch,
+) -> None:
+    targets = _full_switch_targets()
+    monkeypatch.setattr(
+        "src.backtest._calculate_weights", lambda *args: next(targets)
+    )
+    returns = _flat_returns()
+    cost_rates = pd.DataFrame(
+        {"A": [0.6] * 6, "B": [0.6] * 6}, index=returns.index
+    )
+
+    with pytest.raises(
+        ValueError, match="transaction costs must be less than portfolio value"
+    ):
+        walk_forward_backtest(
+            returns,
+            "maximum_sharpe",
+            estimation_window=2,
+            holding_period=2,
+            cost_rates=cost_rates,
+        )
+
+
 @pytest.mark.parametrize(
     "strategy",
     ["minimum_variance", "maximum_sharpe", "risk_parity"],
