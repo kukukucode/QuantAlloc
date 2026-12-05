@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { AnalysisResponse, ScoreMetric } from './api'
 
 const labels: Record<ScoreMetric, string> = {
@@ -24,17 +24,18 @@ function scoreUnavailable(result: AnalysisResponse) {
   return 'シャープレシオなど、採点に必要な指標を算出できませんでした。'
 }
 
-export default function PortfolioScore({ result }: { result: AnalysisResponse }) {
+export default function PortfolioScore({ result, title }: { result: AnalysisResponse; title: string }) {
+  const headingId = useId()
   const [benchmarkId, setBenchmarkId] = useState('')
   const benchmark = result.benchmarks.find(({ id }) => id === benchmarkId) ?? result.benchmarks[0]
   if (!benchmark) return null
   const { score, label } = benchmark
 
   return (
-    <section className="score-card" aria-labelledby="portfolio-score-title">
+    <section className="score-card" aria-labelledby={headingId}>
       <div className="score-heading">
         <div>
-          <h3 id="portfolio-score-title">ポートフォリオ採点</h3>
+          <h3 id={headingId}>{title}</h3>
           {result.benchmarks.length === 1 && <p className="muted">{label}との比較</p>}
         </div>
         {score && (
@@ -53,7 +54,7 @@ export default function PortfolioScore({ result }: { result: AnalysisResponse })
       )}
       {score ? (
         <>
-          <meter className="score-meter" min={0} max={100} value={score.total} aria-labelledby="portfolio-score-title" />
+          <meter className="score-meter" min={0} max={100} value={score.total} aria-labelledby={headingId} />
           <dl className="score-breakdown">
             {score.components.map(({ metric, points, difference }) => (
               <div key={metric}>
