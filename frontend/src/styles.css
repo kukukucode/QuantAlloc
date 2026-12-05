@@ -28,9 +28,10 @@ body {
   min-width: 280px;
 }
 .topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px 16px;
   align-items: center;
-  justify-content: space-between;
   padding: 17px clamp(18px, 4vw, 56px);
   border-bottom: 1px solid var(--line);
   background: var(--panel);
@@ -62,9 +63,32 @@ body {
   height: 17px;
 }
 .version {
+  justify-self: end;
   color: var(--muted);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
+}
+.analysis-nav {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.analysis-nav a {
+  padding: 7px 12px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 0.79rem;
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+}
+.analysis-nav a:hover,
+.analysis-nav a[aria-current="page"] {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 main {
   width: min(100%, 1350px);
@@ -509,6 +533,45 @@ tbody tr:first-child th {
   padding: 16px;
   margin: 18px 0 0;
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.loading-skeleton {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.loading-skeleton--search {
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.loading-skeleton--chart {
+  margin-top: 0;
+}
+.skeleton-bar {
+  min-height: 12px;
+  border-radius: 8px;
+  background: linear-gradient(105deg, #e9edf6 25%, #f5f7fb 48%, #e9edf6 70%) 100% 0 / 220% 100%;
+  animation: skeleton-sweep 1.5s ease-out infinite;
+}
+.skeleton-bar--label { width: 40%; }
+.skeleton-bar--summary { width: min(68%, 290px); }
+.skeleton-bar--input { min-height: 42px; }
+.skeleton-bar--score { min-height: 145px; border-radius: 12px; }
+.skeleton-bar--table { min-height: 70px; }
+.skeleton-bar--chart { border-radius: 12px; }
+@keyframes skeleton-sweep {
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bar { animation: none; }
+}
 .error {
   color: #9f2331;
   padding: 11px 12px;
@@ -528,4 +591,13 @@ tbody tr:first-child th {
   .empty {
     min-height: 140px;
   }
+}
+
+@media (max-width: 520px) {
+  .topbar { grid-template-columns: 1fr auto; }
+  .analysis-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .analysis-nav a { flex: 1; }
 }

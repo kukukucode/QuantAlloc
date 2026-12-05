@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { searchInstruments, type InstrumentKind, type InstrumentSearchResult, type SymbolMatch } from './api'
+import LoadingSkeleton from './LoadingSkeleton'
 
 const kinds = ['jp', 'us', 'fund'] as const
 const labels: Record<InstrumentKind, string> = { jp: '日本株', us: '米国株', fund: '国内投資信託' }
@@ -7,6 +8,7 @@ const labels: Record<InstrumentKind, string> = { jp: '日本株', us: '米国株
 type SymbolPickerProps = {
   selected: SymbolMatch[]
   limit: number
+  singleStock?: boolean
   onChange: (symbols: SymbolMatch[]) => void
 }
 
@@ -14,16 +16,21 @@ type SearchResult =
   | { data: InstrumentSearchResult; error?: never }
   | { error: string; data?: never }
 
-export default function SymbolPicker({ selected, limit, onChange }: SymbolPickerProps) {
+export default function SymbolPicker({ selected, limit, singleStock = false, onChange }: SymbolPickerProps) {
+  const inputId = useId()
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SearchResult | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const query = input.trim()
   const canSearch = query.length >= 2
-  const atLimit = selected.length >= limit
+  const atLimit = !singleStock && selected.length >= limit
   const selectedSymbols = new Set(selected.map(({ symbol }) => symbol))
   const resultGroups = result?.data
-    ? kinds.flatMap((kind) => result.data.matches[kind].length ? [{ kind, matches: result.data.matches[kind] }] : [])
+    ? kinds.flatMap((kind) => {
+      if (singleStock && kind === 'fund') return []
+      const matches = result.data.matches[kind]
+      return matches.length ? [{ kind, matches }] : []
+    })
     : []
 
   useEffect(() => {
@@ -47,7 +54,7 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
 
   function add(match: SymbolMatch) {
     if (atLimit || selectedSymbols.has(match.symbol)) return
-    onChange([...selected, match])
+    onChange(singleStock ? [match] : [...selected, match])
     setInput('')
     setResult(null)
     searchInput.current?.focus()
@@ -55,18 +62,18 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
 
   return (
     <div className="symbol-picker">
-      <label htmlFor="symbol-query">銘柄を検索</label>
+      <label htmlFor={inputId}>銘柄を検索</label>
       <input
         ref={searchInput}
         type="search"
-        id="symbol-query"
+        id={inputId}
         value={input}
         maxLength={80}
         autoComplete="off"
         disabled={atLimit}
-        aria-describedby="symbol-note"
-        aria-controls="symbol-matches"
-        placeholder="例 トヨタ、アップル、オルカン"
+        aria-describedby={`${inputId}-note`}
+        aria-controls={`${inputId}-matches`}
+        placeholder={singleStock ? '例 トヨタ、アップル' : '例 トヨタ、アップル、オルカン'}
         onChange={(event) => {
           if (event.target.value.trim() !== query) setResult(null)
           setInput(event.target.value)
@@ -75,10 +82,10 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
         }}
       />
-      <p className="field-note" id="symbol-note">
+      <p className="field-note" id={`${inputId}-note`}>
         {atLimit ? `上限の${limit}銘柄を選択中です。` : '社名または銘柄コードを2文字以上入力してください。'}
       </p>
-      <div id="symbol-matches" aria-busy={canSearch && !atLimit && !result}>
+      <div id={`${inputId}-matches`} aria-busy={canSearch && !atLimit && !result}>
         {canSearch && !atLimit && (
           <>
             {result?.data?.unavailable_markets.length ? (
@@ -110,23 +117,23 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
                   </section>
                 ))}
               </div>
-            ) : (
+            ) : result ? (
               <p className="field-note symbol-status" role={result?.error ? 'alert' : 'status'}>
-                {result?.error ?? (result ? '一致する銘柄がありません。' : '検索中…')}
+                {result.error ?? '一致する銘柄がありません。'}
               </p>
-            )}
+            ) : <LoadingSkeleton area="search" />}
           </>
         )}
       </div>
       <div className="symbol-selection">
-        <div className="symbol-selection-header">
+        {!singleStock && <div className="symbol-selection-header">
           <span>選択中 <strong>{selected.length}/{limit}</strong></span>
           {selected.length > 0 && (
             <button type="button" className="text-button" onClick={() => onChange([])}>
               すべて解除
             </button>
           )}
-        </div>
+        </div>}
         {selected.length > 0 && (
           <ul className="symbol-chips" aria-label="選択中の銘柄">
             {selected.map(({ symbol, name }) => (
@@ -136,7 +143,7 @@ export default function SymbolPicker({ selected, limit, onChange }: SymbolPicker
                   aria-label={`${symbol.startsWith('FUND:') ? name : symbol} を削除`}
                   onClick={() => onChange(selected.filter((item) => item.symbol !== symbol))}
                 >
-                  {symbol.startsWith('FUND:') ? name : symbol} <span aria-hidden="true">×</span>
+                  {singleStock ? (name === symbol ? symbol : `${name} (${symbol})`) : symbol.startsWith('FUND:') ? name : symbol} <span aria-hidden="true">×</span>
                 </button>
               </li>
             ))}

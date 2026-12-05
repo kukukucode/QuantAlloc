@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useEffect, useState, type FormEvent } from 'react'
+import { Activity, lazy, StrictMode, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   analyze,
@@ -13,6 +13,7 @@ import {
 } from './api'
 import PortfolioScore from './PortfolioScore'
 import SymbolPicker from './SymbolPicker'
+import LoadingSkeleton from './LoadingSkeleton'
 import './styles.css'
 
 const ReturnChart = lazy(() => import('./ReturnChart'))
@@ -30,6 +31,15 @@ const metricColumns = [
 ] as const
 
 type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers'> & { selected: SymbolMatch[] }
+type AnalysisPage = 'portfolio' | 'stock'
+const pages = {
+  portfolio: { title: 'ポートフォリオ分析', description: '日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。' },
+  stock: { title: '個別銘柄分析', description: '日本株・米国株から1銘柄を選び、保有した場合の過去成績をベンチマークと比較します。' },
+} satisfies Record<AnalysisPage, { title: string; description: string }>
+
+function currentPage(): AnalysisPage {
+  return window.location.hash === '#stock' ? 'stock' : 'portfolio'
+}
 
 function marketForSelection(selected: SymbolMatch[]): MarketId {
   const hasYen = selected.some(({ symbol }) => symbol.endsWith('.T') || symbol.startsWith('FUND:'))
@@ -43,9 +53,12 @@ function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['
   return (key === 'sharpe' ? decimal : percent).format(value)
 }
 
-function Result({ result, selected }: { result: AnalysisResponse; selected: SymbolMatch[] }) {
+function Result({ result, selected, page }: { result: AnalysisResponse; selected: SymbolMatch[]; page: AnalysisPage }) {
   const { evaluation, performance, cumulative_returns: points, requested } = result
-  const strategyLabel = performance[0]?.label ?? result.requested.strategy
+  const stock = page === 'stock' ? selected[0] : undefined
+  const strategyLabel = stock
+    ? (stock.name === stock.symbol ? stock.symbol : `${stock.name} (${stock.symbol})`)
+    : performance[0]?.label ?? requested.strategy
   const entries = Object.entries(result.entry_dates).sort((left, right) => left[1].localeCompare(right[1]))
   const portfolioDates = new Map<string, string[]>()
   const names = new Map(selected.filter(({ symbol }) => symbol.startsWith('FUND:')).map(
@@ -80,7 +93,7 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
           {result.skipped_sessions > 0 && (
             <details className="missing-quotes">
               <summary>価格データが欠けていた{result.skipped_sessions}営業日を除外しました</summary>
-              <p>戦略とベンチマークの両方から除外し、前後の値動きは次の評価日に反映しています。</p>
+              <p>すべての比較系列から除外し、前後の値動きは次の評価日に反映しています。</p>
               <ul>
                 {Object.entries(result.missing_quotes).map(([day, symbols]) => (
                   <li key={day}><time dateTime={day}>{day}</time> {symbols.map(displaySymbol).join('、') || '比較に必要な価格データ'}</li>
@@ -105,7 +118,7 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
           <p className="muted">新しい銘柄は最初の価格を確認した後、次の評価日に組み入れます。</p>
         </div>
       )}
-      <PortfolioScore result={result} />
+      <PortfolioScore result={result} title={stock ? '個別銘柄の採点' : 'ポートフォリオ採点'} />
       <div className="table-scroll" tabIndex={0} aria-label="成績の比較表">
         <table>
           <thead>
@@ -119,9 +132,9 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
             </tr>
           </thead>
           <tbody>
-            {performance.map((row) => (
+            {performance.map((row, i) => (
               <tr key={row.label}>
-                <th scope="row">{row.label}</th>
+                <th scope="row">{i === 0 ? strategyLabel : row.label}</th>
                 {metricColumns.map(({ key }) => (
                   <td key={key}>{formatMetric(row, key)}</td>
                 ))}
@@ -131,13 +144,7 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
         </table>
       </div>
       <h3>累積リターン</h3>
-      <Suspense
-        fallback={
-          <p className="chart" role="status">
-            グラフを読み込んでいます…
-          </p>
-        }
-      >
+      <Suspense fallback={<LoadingSkeleton area="chart" />}>
         <ReturnChart
           points={points}
           strategyLabel={strategyLabel}
@@ -145,7 +152,8 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
         />
       </Suspense>
       <p className="muted">
-        戦略は売買コスト控除後で、全系列を{result.currency}ベースで比較しています。
+        {stock ? '個別銘柄は購入・売却時の費用を含めずに評価します。' : '戦略は売買コスト控除後です。'}
+        全系列を{result.currency}ベースで比較しています。
         {requested.benchmarks?.includes('mixed') && '日米50/50はTOPIXとS&P 500の連動ETFを63評価日ごとに均等配分します。'}
         {(requested.benchmarks?.includes('all_country') || requested.tickers.some((symbol) => symbol.startsWith('FUND:'))) && '投資信託は分配金再投資ベースの基準価額で評価します。'}
       </p>
@@ -153,46 +161,34 @@ function Result({ result, selected }: { result: AnalysisResponse; selected: Symb
   )
 }
 
-function App() {
-  const [config, setConfig] = useState<AnalysisConfig | null>(null)
-  const [form, setForm] = useState<AnalysisForm | null>(null)
-  const [configError, setConfigError] = useState('')
+function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: AnalysisConfig }) {
+  const singleStock = page === 'stock'
+  const [form, setForm] = useState<AnalysisForm>(() => {
+    const { start_date, end_date, strategy, tickers } = config.defaults
+    return {
+      start_date,
+      end_date,
+      strategy: singleStock ? 'equal_weight' : strategy,
+      selected: singleStock ? [] : tickers.map((symbol) => ({ symbol, name: symbol })),
+      benchmarks: null,
+    }
+  })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<AnalysisResponse | null>(null)
-  const marketId = form ? marketForSelection(form.selected) : 'jp'
-  const market = config?.markets[marketId]
-  const benchmarks = form?.benchmarks ?? (config ? [config.default_benchmarks[marketId]] : [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchConfig(controller.signal)
-      .then((data) => {
-        const { start_date, end_date, strategy, tickers } = data.defaults
-        setConfig(data)
-        setForm({
-          start_date,
-          end_date,
-          strategy,
-          selected: tickers.map((symbol) => ({ symbol, name: symbol })),
-          benchmarks: null,
-        })
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setConfigError(errorMessage(reason))
-      })
-    return () => controller.abort()
-  }, [])
+  const marketId = marketForSelection(form.selected)
+  const market = config.markets[marketId]
+  const benchmarks = form.benchmarks ?? [config.default_benchmarks[marketId]]
 
   function updateForm(changes: Partial<AnalysisForm>) {
-    setForm((current) => current && { ...current, ...changes })
+    setForm((current) => ({ ...current, ...changes }))
     setResult(null)
     setError('')
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!config || !form || busy) return
+    if (busy) return
     setResult(null)
     setError('')
     if (form.start_date > form.end_date) {
@@ -202,8 +198,8 @@ function App() {
 
     const { selected, start_date, end_date, strategy } = form
     const tickers = selected.map(({ symbol }) => symbol)
-    if (tickers.length === 0 || tickers.length > config.max_tickers) {
-      setError(`銘柄を1〜${config.max_tickers}件選択してください。`)
+    if (singleStock ? tickers.length !== 1 : tickers.length === 0 || tickers.length > config.max_tickers) {
+      setError(singleStock ? '分析する銘柄を1件選択してください。' : `銘柄を1〜${config.max_tickers}件選択してください。`)
       return
     }
     if (!benchmarks.length) {
@@ -222,138 +218,173 @@ function App() {
   }
 
   return (
+    <div className="workspace">
+      <section className="panel settings" aria-labelledby={`${page}-settings-title`}>
+        <h2 id={`${page}-settings-title`}>分析条件</h2>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <SymbolPicker
+            selected={form.selected}
+            limit={singleStock ? 1 : config.max_tickers}
+            singleStock={singleStock}
+            onChange={(selected) => updateForm({ selected })}
+          />
+          <fieldset className="benchmark-options">
+            <legend>ベンチマーク</legend>
+            {(Object.keys(config.benchmarks) as BenchmarkId[]).map((id) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={benchmarks.includes(id)}
+                  onChange={(event) => updateForm({
+                    benchmarks: event.currentTarget.checked
+                      ? [...benchmarks, id]
+                      : benchmarks.filter((item) => item !== id),
+                  })}
+                />
+                {config.benchmarks[id].label}
+              </label>
+            ))}
+          </fieldset>
+          {!singleStock && (
+            <>
+              <label htmlFor={`${page}-strategy`}>戦略</label>
+              <select
+                id={`${page}-strategy`}
+                value={form.strategy}
+                onChange={(event) => updateForm({ strategy: event.target.value })}
+              >
+                {Object.entries(config.strategies).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <label htmlFor={`${page}-start`}>評価開始日</label>
+          <input
+            id={`${page}-start`}
+            type="date"
+            required
+            max={config.maximum_date}
+            value={form.start_date}
+            onInput={(event) => updateForm({ start_date: event.currentTarget.value })}
+          />
+          <label htmlFor={`${page}-end`}>評価終了日</label>
+          <input
+            id={`${page}-end`}
+            type="date"
+            required
+            max={config.maximum_date}
+            value={form.end_date}
+            onInput={(event) => updateForm({ end_date: event.currentTarget.value })}
+          />
+          <p className="field-note">日次リターンの評価は両端を含みます。{!singleStock && '学習が必要な戦略は開始日より前の株価も取得します。'}</p>
+          <button className="primary" type="submit">
+            分析を実行
+          </button>
+        </fieldset>
+      </form>
+      <dl className="assumptions">
+        <div>
+          <dt>評価通貨</dt>
+          <dd>{form.selected.length ? market.currency : '—'}</dd>
+        </div>
+        {!singleStock && (
+          <>
+            <div>
+              <dt>学習期間</dt>
+              <dd>{form.strategy === 'equal_weight' ? '不要' : `${config.estimation_window}営業日`}</dd>
+            </div>
+            <div>
+              <dt>リバランス間隔</dt>
+              <dd>{config.holding_period}営業日</dd>
+            </div>
+            <div>
+              <dt>売買コスト</dt>
+              <dd>{config.transaction_cost_bps} bps</dd>
+            </div>
+          </>
+        )}
+      </dl>
+      </section>
+      <section className="panel results" aria-labelledby={`${page}-results-title`}>
+        <h2 id={`${page}-results-title`}>分析結果</h2>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {busy && <LoadingSkeleton area="results" />}
+        {!result && !busy && !error && (
+          <p className="empty">{singleStock ? '銘柄を1つ選び、分析を実行してください。' : '分析を実行すると、採点・成績比較・累積リターンを表示します。'}</p>
+        )}
+        {result && <Result result={result} selected={form.selected} page={page} />}
+      </section>
+    </div>
+  )
+}
+
+function App() {
+  const [page, setPage] = useState(currentPage)
+  const [config, setConfig] = useState<AnalysisConfig | null>(null)
+  const [configError, setConfigError] = useState('')
+
+  useEffect(() => {
+    const syncPage = () => setPage(currentPage())
+    window.addEventListener('hashchange', syncPage)
+    return () => window.removeEventListener('hashchange', syncPage)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchConfig(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setConfig(data)
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setConfigError(errorMessage(reason))
+      })
+    return () => controller.abort()
+  }, [])
+
+  return (
     <>
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
+          <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
           QuantAlloc
         </div>
-        <span className="version">v0.34</span>
+        <nav className="analysis-nav" aria-label="分析メニュー">
+          {(Object.keys(pages) as AnalysisPage[]).map((id) => (
+            <a key={id} href={`#${id}`} aria-current={page === id ? 'page' : undefined}>{pages[id].title}</a>
+          ))}
+        </nav>
+        <span className="version">v0.35</span>
       </header>
       <main>
         <div className="intro">
-          <h1>ポートフォリオ分析</h1>
-          <p>日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。</p>
+          <h1>{pages[page].title}</h1>
+          <p>{pages[page].description}</p>
         </div>
-        <div className="workspace">
-          <section className="panel settings" aria-labelledby="settings-title">
-            <h2 id="settings-title">分析条件</h2>
-            {configError && (
-              <div className="config-error">
-                <p className="error" role="alert">
-                  {configError}
-                </p>
-                <button className="primary" onClick={() => window.location.reload()}>
-                  再読み込み
-                </button>
-              </div>
-            )}
-            {!config && !configError && <p role="status">設定を読み込んでいます…</p>}
-            {config && form && market && (
-              <>
-                <form onSubmit={submit}>
-                  <fieldset disabled={busy}>
-                    <SymbolPicker
-                      selected={form.selected}
-                      limit={config.max_tickers}
-                      onChange={(selected) => updateForm({ selected })}
-                    />
-                    <fieldset className="benchmark-options">
-                      <legend>ベンチマーク</legend>
-                      {(Object.keys(config.benchmarks) as BenchmarkId[]).map((id) => (
-                        <label key={id}>
-                          <input
-                            type="checkbox"
-                            checked={benchmarks.includes(id)}
-                            onChange={(event) => updateForm({
-                              benchmarks: event.currentTarget.checked
-                                ? [...benchmarks, id]
-                                : benchmarks.filter((item) => item !== id),
-                            })}
-                          />
-                          {config.benchmarks[id].label}
-                        </label>
-                      ))}
-                    </fieldset>
-                    <label htmlFor="strategy">戦略</label>
-                    <select
-                      id="strategy"
-                      value={form.strategy}
-                      onChange={(event) => updateForm({ strategy: event.target.value })}
-                    >
-                      {Object.entries(config.strategies).map(([id, label]) => (
-                        <option key={id} value={id}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                    <label htmlFor="start">評価開始日</label>
-                    <input
-                      id="start"
-                      type="date"
-                      required
-                      max={config.maximum_date}
-                      value={form.start_date}
-                      onInput={(event) => updateForm({ start_date: event.currentTarget.value })}
-                    />
-                    <label htmlFor="end">評価終了日</label>
-                    <input
-                      id="end"
-                      type="date"
-                      required
-                      max={config.maximum_date}
-                      value={form.end_date}
-                      onInput={(event) => updateForm({ end_date: event.currentTarget.value })}
-                    />
-                    <p className="field-note">日次リターンの評価は両端を含みます。学習が必要な戦略は開始日より前の株価も取得します。</p>
-                    <button className="primary" type="submit">
-                      {busy ? '分析中…' : '分析を実行'}
-                    </button>
-                  </fieldset>
-                </form>
-                <dl className="assumptions">
-                  <div>
-                    <dt>評価通貨</dt>
-                    <dd>{market.currency}</dd>
-                  </div>
-                  <div>
-                    <dt>学習期間</dt>
-                    <dd>{form.strategy === 'equal_weight' ? '不要' : `${config.estimation_window}営業日`}</dd>
-                  </div>
-                  <div>
-                    <dt>リバランス間隔</dt>
-                    <dd>{config.holding_period}営業日</dd>
-                  </div>
-                  <div>
-                    <dt>売買コスト</dt>
-                    <dd>{config.transaction_cost_bps} bps</dd>
-                  </div>
-                </dl>
-              </>
-            )}
+        {configError && (
+          <section className="panel config-error">
+            <p className="error" role="alert">{configError}</p>
+            <button className="primary" onClick={() => window.location.reload()}>再読み込み</button>
           </section>
-          <section className="panel results" aria-labelledby="results-title" aria-busy={busy}>
-            <h2 id="results-title">分析結果</h2>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            {busy && (
-              <p className="empty" role="status">
-                株価を取得してバックテストを実行しています…
-              </p>
-            )}
-            {!result && !busy && !error && (
-              <p className="empty">分析を実行すると、採点・成績比較・累積リターンを表示します。</p>
-            )}
-            {result && form && <Result result={result} selected={form.selected} />}
-          </section>
-        </div>
+        )}
+        {!config && !configError && (
+          <div className="workspace">
+            <section className="panel settings"><h2>分析条件</h2><LoadingSkeleton area="settings" /></section>
+            <section className="panel results"><h2>分析結果</h2><LoadingSkeleton area="results" /></section>
+          </div>
+        )}
+        {config && (Object.keys(pages) as AnalysisPage[]).map((id) => (
+          <Activity key={id} mode={page === id ? 'visible' : 'hidden'}>
+            <AnalysisWorkspace page={id} config={config} />
+          </Activity>
+        ))}
       </main>
     </>
   )

@@ -183,6 +183,36 @@ def test_api_can_show_one_return_before_a_later_listing(monkeypatch):
     assert result["performance"][0]["cagr"] is None
 
 
+def test_single_stock_analysis_matches_buy_and_hold_across_rebalances(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=147)
+    trend = pd.Series(range(len(dates)), index=dates, dtype=float)
+    prices = pd.DataFrame({"AAPL": 100 + trend, "VOO": 100 + trend * 0.6}, index=dates)
+    monkeypatch.setattr(
+        api, "fetch_prices", lambda tickers, *args, **kwargs: prices[tickers]
+    )
+
+    response = call_api(
+        "POST",
+        "/api/analysis",
+        json={
+            "market": "us",
+            "tickers": ["AAPL"],
+            "benchmarks": ["sp500"],
+            "strategy": "equal_weight",
+            "start_date": dates[1].date().isoformat(),
+            "end_date": dates[-1].date().isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["evaluation"]["observations"] == len(dates) - 1
+    assert result["performance"][0]["period_return"] == pytest.approx(
+        prices["AAPL"].iloc[-1] / prices["AAPL"].iloc[0] - 1
+    )
+    assert result["benchmark_label"] == "S&P 500"
+    assert result["score"] is not None
+
+
 def test_api_does_not_count_returns_from_before_a_price_gap(monkeypatch):
     dates = pd.bdate_range("2024-09-02", periods=5)
     prices = pd.DataFrame({"7203.T": [100.0, None, 200.0, 210.0, None]}, index=dates)
