@@ -41,10 +41,7 @@ def test_annualized_volatility_is_zero_for_constant_returns() -> None:
 
 def test_sharpe_ratio() -> None:
     returns = pd.Series([0.01, -0.01, 0.02, -0.005])
-    expected = (
-        returns.mean() * 252
-        / (returns.std(ddof=1) * math.sqrt(252))
-    )
+    expected = returns.mean() * 252 / (returns.std(ddof=1) * math.sqrt(252))
 
     assert sharpe_ratio(returns) == pytest.approx(expected)
 

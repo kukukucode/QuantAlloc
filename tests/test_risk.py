@@ -29,9 +29,7 @@ def test_equal_assets_make_equal_risk_contributions() -> None:
 
     result = risk_contribution(weights, covariance)
 
-    assert result["risk_contribution_pct"].to_list() == pytest.approx(
-        [0.5, 0.5]
-    )
+    assert result["risk_contribution_pct"].to_list() == pytest.approx([0.5, 0.5])
     assert result["risk_contribution"].sum() == pytest.approx(
         portfolio_volatility(weights, covariance)
     )
