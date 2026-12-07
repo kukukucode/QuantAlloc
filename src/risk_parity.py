@@ -71,8 +71,7 @@ def equal_risk_contribution_weights(
 
     fallback_initial = (
         primary_result.x
-        if np.isfinite(primary_result.x).all()
-        and (primary_result.x > 0.0).all()
+        if np.isfinite(primary_result.x).all() and (primary_result.x > 0.0).all()
         else np.ones(asset_count)
     )
     fallback_result = minimize(
