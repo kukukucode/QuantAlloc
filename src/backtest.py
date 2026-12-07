@@ -1,16 +1,16 @@
 """Walk-forward backtesting primitives for QuantAlloc."""
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
-import math
 
 import numpy as np
 import pandas as pd
 
-from src.fast_backend import simulate_holding_period
-from src.hrp import hierarchical_risk_parity_weights
 from src.black_litterman import implied_equilibrium_returns
 from src.covariance import VALID_COVARIANCE_METHODS, estimate_covariance
+from src.fast_backend import simulate_holding_period
+from src.hrp import hierarchical_risk_parity_weights
 from src.optimization import (
     black_litterman_weights,
     expected_returns,
@@ -18,7 +18,6 @@ from src.optimization import (
     minimum_variance_weights,
 )
 from src.risk_parity import equal_risk_contribution_weights
-
 
 VALID_STRATEGIES = frozenset(
     {
@@ -115,9 +114,7 @@ def _validate_backtest_inputs(
     if not math.isfinite(transaction_cost_rate):
         raise ValueError("transaction_cost_rate must be finite")
     if not 0.0 <= transaction_cost_rate < 1.0:
-        raise ValueError(
-            "transaction_cost_rate must be between 0.0 and 1.0"
-        )
+        raise ValueError("transaction_cost_rate must be between 0.0 and 1.0")
 
     if not isinstance(asset_returns, pd.DataFrame) or asset_returns.empty:
         raise ValueError("asset_returns must be a non-empty DataFrame")
@@ -135,8 +132,7 @@ def _validate_backtest_inputs(
     )
     if len(asset_returns) < minimum_observations:
         raise ValueError(
-            "asset_returns must contain at least "
-            f"{minimum_observations} observations"
+            f"asset_returns must contain at least {minimum_observations} observations"
         )
 
     try:
@@ -193,9 +189,12 @@ def _calculate_weights(
             raise ValueError("BL inputs must resolve to a BlackLittermanConfig")
         # Reverse optimization gives excess returns; the optimizer and
         # configured views use total returns, so add the annual risk-free rate.
-        prior = implied_equilibrium_returns(
-            config.market_weights, covariance, config.risk_aversion
-        ) + risk_free_rate
+        prior = (
+            implied_equilibrium_returns(
+                config.market_weights, covariance, config.risk_aversion
+            )
+            + risk_free_rate
+        )
         return black_litterman_weights(
             prior,
             covariance,
@@ -289,7 +288,9 @@ def walk_forward_backtest(
     transaction_cost_values: list[float] = []
     previous_ending_weights: pd.Series | None = None
 
-    final_test_start = len(validated) - (1 if include_partial_period else holding_period)
+    final_test_start = len(validated) - (
+        1 if include_partial_period else holding_period
+    )
     period_starts = list(range(estimation_window, final_test_start + 1, holding_period))
     if asset_entry_dates is not None:
         entry_positions = validated.index.get_indexer(asset_entry_dates.values())
@@ -307,9 +308,9 @@ def walk_forward_backtest(
                 for symbol in validated.columns
                 if asset_entry_dates[symbol] <= test.index[0]
             ]
-            weights = pd.Series(1.0 / len(eligible), index=eligible, name=strategy).reindex(
-                validated.columns, fill_value=0.0
-            )
+            weights = pd.Series(
+                1.0 / len(eligible), index=eligible, name=strategy
+            ).reindex(validated.columns, fill_value=0.0)
         elif _covariance_cache is not None and strategy != "equal_weight":
             # A fresh cache is shared only across runs on the same return data.
             # Position and estimator identify the exact training window.
@@ -354,9 +355,9 @@ def walk_forward_backtest(
         gross_returns, ending_weights = _holding_period_returns(weights, test)
         gross_returns.name = strategy
         net_returns = gross_returns.copy()
-        net_returns.iloc[0] = (
-            (1.0 + gross_returns.iloc[0]) * (1.0 - transaction_cost) - 1.0
-        )
+        net_returns.iloc[0] = (1.0 + gross_returns.iloc[0]) * (
+            1.0 - transaction_cost
+        ) - 1.0
         net_returns.name = strategy
         gross_return_periods.append(gross_returns)
         net_return_periods.append(net_returns)
@@ -392,9 +393,7 @@ def walk_forward_backtest(
         pre_rebalance_rows,
         index=pd.DatetimeIndex(rebalance_dates, name="rebalance"),
     )
-    pre_rebalance_history = pre_rebalance_history.reindex(
-        columns=validated.columns
-    )
+    pre_rebalance_history = pre_rebalance_history.reindex(columns=validated.columns)
 
     periods = pd.DataFrame(
         period_rows,
