@@ -1,13 +1,23 @@
+# pyproject.toml が依存定義の正本です。このファイルはローカル実行・CI 用に
+# runtime / local / dev の全依存をまとめた写しです。
+# Vercel は pyproject.toml の project.dependencies のみを使用します。
+# 一致は scripts/check_dependency_sync.py で確認できます。
+# --- runtime (project.dependencies) ---
 numpy
 pandas
 yfinance
-pytest
 scipy
 scikit-learn
+threadpoolctl
+fastapi>=0.165,<1
+pydantic>=2,<3
+openpyxl>=3.1,<4
+# --- local (dependency-groups.local) ---
 matplotlib
 streamlit>=1.49,<2
-threadpoolctl
-fastapi>=0.115,<1
 uvicorn>=0.30,<1
+# --- development / test (dependency-groups.dev) ---
+pytest
 httpx>=0.27,<1
-openpyxl>=3.1,<4
+ruff
+mypy

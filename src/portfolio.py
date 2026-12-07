@@ -62,9 +62,7 @@ def calculate_asset_returns(prices: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("prices must be greater than zero")
 
     asset_returns = (
-        numeric_prices.sort_index()
-        .pct_change(fill_method=None)
-        .dropna(how="any")
+        numeric_prices.sort_index().pct_change(fill_method=None).dropna(how="any")
     )
     if asset_returns.empty:
         raise ValueError("asset returns could not be calculated")

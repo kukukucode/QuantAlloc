@@ -4,7 +4,6 @@ import numpy as np
 import pandas as pd
 from sklearn.covariance import LedoitWolf
 
-
 VALID_COVARIANCE_METHODS = frozenset({"sample", "ledoit_wolf"})
 
 

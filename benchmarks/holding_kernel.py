@@ -35,7 +35,9 @@ def main():
         returns = pd.DataFrame(values)
         weights = pd.Series(np.full(assets, 1.0 / assets))
         reference = _python_holding(weights, returns)
-        python_seconds = measure(lambda: _python_holding(weights, returns))
+        python_seconds = measure(
+            lambda weights=weights, returns=returns: _python_holding(weights, returns)
+        )
         if not native_available:
             print(
                 f"{days:>4} x {assets:>4} | pandas={python_seconds:.6f}s"
@@ -55,7 +57,9 @@ def main():
                 comparison[1], reference[1], atol=1e-12, rtol=1e-10
             )
             native_seconds = measure(
-                lambda: simulate_holding_period(weights, returns)
+                lambda weights=weights, returns=returns: simulate_holding_period(
+                    weights, returns
+                )
             )
         finally:
             if old_mode is None:

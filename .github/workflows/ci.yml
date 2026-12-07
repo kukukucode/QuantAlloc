@@ -17,7 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.10"
           - "3.11"
           - "3.12"
 
@@ -42,13 +41,41 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q src tests main.py app.py
 
+      - name: Verify dependency definitions
+        run: python scripts/check_dependency_sync.py
+
       - name: Ruff lint and format
         run: |
-          python -m pip install ruff
-          python -m ruff check src/bootstrap.py src/fast_backend.py tests/test_bootstrap.py tests/test_fast_backend.py
-          python -m ruff format --check src/bootstrap.py src/fast_backend.py tests/test_bootstrap.py tests/test_fast_backend.py
-          python -m ruff check src/risk.py src/rolling.py src/stress.py src/factor.py src/export.py src/export_verify.py src/sensitivity.py src/hrp.py src/dashboard_settings.py src/dashboard.py app.py tests/test_tail_risk.py tests/test_tail_risk_dashboard.py tests/test_strategy_comparison.py tests/test_rolling.py tests/test_rolling_dashboard.py tests/test_stress.py tests/test_stress_dashboard.py tests/test_factor.py tests/test_factor_dashboard.py tests/test_sensitivity.py tests/test_hrp.py tests/test_parallel_sensitivity.py tests/test_sensitivity_dashboard.py tests/test_dashboard_settings.py tests/test_export.py tests/test_export_verify.py tests/test_app.py
-          python -m ruff format --check src/risk.py src/rolling.py src/stress.py src/factor.py src/export.py src/export_verify.py src/sensitivity.py src/hrp.py src/dashboard_settings.py src/dashboard.py app.py tests/test_tail_risk.py tests/test_tail_risk_dashboard.py tests/test_strategy_comparison.py tests/test_rolling.py tests/test_rolling_dashboard.py tests/test_stress.py tests/test_stress_dashboard.py tests/test_factor.py tests/test_factor_dashboard.py tests/test_sensitivity.py tests/test_hrp.py tests/test_parallel_sensitivity.py tests/test_sensitivity_dashboard.py tests/test_dashboard_settings.py tests/test_export.py tests/test_export_verify.py tests/test_app.py
+          python -m ruff check src tests main.py app.py benchmarks scripts/check_dependency_sync.py scripts/check_vercel_runtime.py
+          python -m ruff format --check src tests main.py app.py benchmarks scripts/check_dependency_sync.py scripts/check_vercel_runtime.py
+
+      - name: Mypy
+        run: python -m mypy
 
       - name: Run test suite
         run: python -m pytest -q
+
+  vercel-runtime:
+    name: Vercel runtime only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install production Python dependencies in isolation
+        run: |
+          python -m venv "$RUNNER_TEMP/runtime-venv"
+          python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]))' > "$RUNNER_TEMP/runtime-requirements.txt"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip install -r "$RUNNER_TEMP/runtime-requirements.txt"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip check
+      - name: Build frontend
+        run: npm ci --prefix frontend --include=dev && npm run build --prefix frontend
+      - name: Smoke-test the Vercel entry point without local or dev dependencies
+        run: |
+          "$RUNNER_TEMP/runtime-venv/bin/python" scripts/check_vercel_runtime.py

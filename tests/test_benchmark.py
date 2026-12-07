@@ -28,7 +28,9 @@ def test_benchmark_alignment_rejects_internal_missing_date(missing_input: str) -
     complete = pd.Series([0.01, 0.10, 0.02], index=dates)
     incomplete = complete.drop(dates[1])
     portfolio, benchmark = (
-        (incomplete, complete) if missing_input == "portfolio" else (complete, incomplete)
+        (incomplete, complete)
+        if missing_input == "portfolio"
+        else (complete, incomplete)
     )
 
     with pytest.raises(ValueError, match="missing dates"):

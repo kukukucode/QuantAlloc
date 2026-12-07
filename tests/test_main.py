@@ -19,7 +19,9 @@ def test_main_reuses_backtests_across_comparisons(
     prices = pd.DataFrame(
         100.0 * np.cumprod(1.0 + returns, axis=0), index=dates, columns=symbols
     )
-    monkeypatch.setattr(application, "WEIGHTS", dict.fromkeys(assets, 1.0 / len(assets)))
+    monkeypatch.setattr(
+        application, "WEIGHTS", dict.fromkeys(assets, 1.0 / len(assets))
+    )
     monkeypatch.setattr(application, "TICKERS", assets)
     monkeypatch.setattr(application, "CHART_OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(
@@ -42,9 +44,10 @@ def test_main_reuses_backtests_across_comparisons(
             )
         )
         result = original_backtest(asset_returns, strategy, **kwargs)
-        if kwargs.get("holding_period", 63) == 63 and kwargs.get(
-            "covariance_method", "sample"
-        ) == "sample":
+        if (
+            kwargs.get("holding_period", 63) == 63
+            and kwargs.get("covariance_method", "sample") == "sample"
+        ):
             chart_backtests[strategy] = result
         return result
 
@@ -69,8 +72,12 @@ def test_main_reuses_backtests_across_comparisons(
         )
     assert "TOPIX" in chart_inputs
     config = bl_configs[0]
-    assert config.market_weights.to_list() == pytest.approx([1.0 / len(assets)] * len(assets))
-    assert config.view_matrix.iloc[0].to_list() == [1.0, -1.0] + [0.0] * (len(assets) - 2)
+    assert config.market_weights.to_list() == pytest.approx(
+        [1.0 / len(assets)] * len(assets)
+    )
+    assert config.view_matrix.iloc[0].to_list() == [1.0, -1.0] + [0.0] * (
+        len(assets) - 2
+    )
     output = capsys.readouterr().out
     assert "Realistic OOS Performance" in output
     assert "Rebalancing Frequency Comparison" in output
@@ -104,11 +111,14 @@ def test_oos_turnover_and_costs_cover_only_comparison_period(
         index=dates,
     )
     result = application.walk_forward_backtest(
-        returns, "equal_weight", estimation_window=2, holding_period=2,
+        returns,
+        "equal_weight",
+        estimation_window=2,
+        holding_period=2,
         transaction_cost_rate=0.01,
     )
     benchmark = pd.Series(
-        [0.01, -0.01], index=dates[start_position:start_position + 2]
+        [0.01, -0.01], index=dates[start_position : start_position + 2]
     )
     gross = application.compare_strategies(
         {"Equal Weight": result.gross_returns, "TOPIX": benchmark}
@@ -143,13 +153,15 @@ def test_oos_turnover_and_costs_cover_only_comparison_period(
     )
     application.print_strategy_comparison(net, turnover)
     strategy_row = next(
-        line for line in capsys.readouterr().out.splitlines()
+        line
+        for line in capsys.readouterr().out.splitlines()
         if line.startswith("Equal Weight")
     )
     assert strategy_row.split()[-1] == f"{expected_average:.2%}"
     application.print_gross_net_comparison(gross, net, results)
     cost_row = next(
-        line for line in capsys.readouterr().out.splitlines()
+        line
+        for line in capsys.readouterr().out.splitlines()
         if line.startswith("Equal Weight")
     )
     assert cost_row.split()[-1] == f"{expected_cost:.2%}"

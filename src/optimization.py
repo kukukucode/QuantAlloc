@@ -159,9 +159,8 @@ def maximum_sharpe_weights(
         if not positive_variance.any():
             raise ValueError("Sharpe ratio is undefined at zero volatility")
         asset_sharpes = np.full(len(returns), -np.inf)
-        asset_sharpes[positive_variance] = (
-            excess_returns[positive_variance]
-            / np.sqrt(variances[positive_variance])
+        asset_sharpes[positive_variance] = excess_returns[positive_variance] / np.sqrt(
+            variances[positive_variance]
         )
         weights = np.zeros(len(returns))
         weights[int(np.argmax(asset_sharpes))] = 1.0
@@ -182,9 +181,8 @@ def maximum_sharpe_weights(
             # The objective itself is not differentiable at zero variance.
             return np.zeros_like(values)
         excess_return = float(values @ return_values) - risk_free_rate
-        return (
-            -return_values / math.sqrt(variance)
-            + excess_return * sigma_weights / (variance ** 1.5)
+        return -return_values / math.sqrt(variance) + excess_return * sigma_weights / (
+            variance**1.5
         )
 
     weights = _solve(
@@ -305,9 +303,13 @@ def efficient_frontier(
     normalized_returns = (return_values - return_floor) / return_span
     # Only maximum-mean assets are feasible at the upper endpoint.
     maximum_assets = returns.index[returns == maximum_return]
-    endpoint = minimum_variance_weights(
-        validated_covariance.loc[maximum_assets, maximum_assets]
-    ).reindex(returns.index, fill_value=0.0).to_numpy()
+    endpoint = (
+        minimum_variance_weights(
+            validated_covariance.loc[maximum_assets, maximum_assets]
+        )
+        .reindex(returns.index, fill_value=0.0)
+        .to_numpy()
+    )
 
     rows: list[dict[str, float]] = []
     initial = minimum_weights.to_numpy()

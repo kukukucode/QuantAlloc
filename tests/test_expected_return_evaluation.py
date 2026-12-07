@@ -42,9 +42,7 @@ def _neutral_config(
         market_weights=market_weights,
         view_matrix=pd.DataFrame(np.eye(2), index=views, columns=["A", "B"]),
         view_returns=pd.Series(total_prior.to_numpy(), index=views),
-        view_uncertainty=pd.DataFrame(
-            np.eye(2) * 0.002, index=views, columns=views
-        ),
+        view_uncertainty=pd.DataFrame(np.eye(2) * 0.002, index=views, columns=views),
     )
 
 
@@ -84,15 +82,23 @@ def test_comparison_matches_known_oos_returns_turnover_and_costs(
     assert result.index.to_list() == ["historical_mean", "black_litterman", "TOPIX"]
     assert result.index.name == "expected_return_model"
     assert result.columns.to_list() == [
-        "net_cagr", "net_volatility", "net_sharpe", "net_max_drawdown",
-        "average_target_weight_change", "average_turnover", "total_turnover",
-        "maximum_turnover", "total_transaction_cost",
+        "net_cagr",
+        "net_volatility",
+        "net_sharpe",
+        "net_max_drawdown",
+        "average_target_weight_change",
+        "average_turnover",
+        "total_turnover",
+        "maximum_turnover",
+        "total_transaction_cost",
     ]
     dates = asset_returns.index[4:]
     _assert_net_metrics(
         result.loc["historical_mean"], pd.Series([0.10, 0.0, 0.01, 0.0], index=dates)
     )
-    _assert_net_metrics(result.loc["black_litterman"], _expected_bl_net_returns(dates, 0.01))
+    _assert_net_metrics(
+        result.loc["black_litterman"], _expected_bl_net_returns(dates, 0.01)
+    )
     _assert_net_metrics(result.loc["TOPIX"], benchmark.loc[dates])
     turnover = np.abs(np.array([0.6, 0.4]) - np.array([0.66, 0.4]) / 1.06).sum()
     bl = result.loc["black_litterman"]
@@ -104,21 +110,31 @@ def test_comparison_matches_known_oos_returns_turnover_and_costs(
     assert result.loc["historical_mean", "total_transaction_cost"] == pytest.approx(0.0)
     assert result.loc["TOPIX"].iloc[4:].isna().all()
     assert result.attrs == {
-        "start_date": dates[0], "end_date": dates[-1], "observations": 4,
-        "risk_free_rate": 0.0, "transaction_cost_rate": 0.01,
-        "estimation_window": 4, "holding_period": 2,
-        "covariance_method": covariance_method, "optimizer": "maximum_sharpe",
+        "start_date": dates[0],
+        "end_date": dates[-1],
+        "observations": 4,
+        "risk_free_rate": 0.0,
+        "transaction_cost_rate": 0.01,
+        "estimation_window": 4,
+        "holding_period": 2,
+        "covariance_method": covariance_method,
+        "optimizer": "maximum_sharpe",
     }
 
 
 def test_comparison_trims_all_metrics_and_trades_to_common_benchmark_period(
-    asset_returns: pd.DataFrame, benchmark: pd.Series,
+    asset_returns: pd.DataFrame,
+    benchmark: pd.Series,
 ) -> None:
     # Begin inside the first holding window and end inside the second.
     short_benchmark = benchmark.iloc[5:7]
     result = compare_expected_return_models(
-        asset_returns, _neutral_config, benchmark_returns=short_benchmark,
-        estimation_window=4, holding_period=2, transaction_cost_rate=0.01,
+        asset_returns,
+        _neutral_config,
+        benchmark_returns=short_benchmark,
+        estimation_window=4,
+        holding_period=2,
+        transaction_cost_rate=0.01,
     )
     dates = short_benchmark.index
     _assert_net_metrics(
@@ -157,14 +173,17 @@ def test_comparison_passes_training_only_to_bl_provider(
 
 
 def test_comparison_applies_risk_free_rate_to_both_optimization_and_metrics(
-    asset_returns: pd.DataFrame, benchmark: pd.Series,
+    asset_returns: pd.DataFrame,
+    benchmark: pd.Series,
 ) -> None:
     result = compare_expected_return_models(
         asset_returns,
         lambda training: _neutral_config(training, risk_free_rate=0.03),
         benchmark_returns=benchmark,
-        estimation_window=4, holding_period=2,
-        risk_free_rate=0.03, transaction_cost_rate=0.01,
+        estimation_window=4,
+        holding_period=2,
+        risk_free_rate=0.03,
+        transaction_cost_rate=0.01,
     )
 
     dates = asset_returns.index[4:]
@@ -182,8 +201,11 @@ def test_comparison_applies_risk_free_rate_to_both_optimization_and_metrics(
 
 def test_zero_cost_comparison_uses_gross_returns(asset_returns: pd.DataFrame) -> None:
     result = compare_expected_return_models(
-        asset_returns, _neutral_config, estimation_window=4,
-        holding_period=2, transaction_cost_rate=0.0,
+        asset_returns,
+        _neutral_config,
+        estimation_window=4,
+        holding_period=2,
+        transaction_cost_rate=0.0,
     )
 
     _assert_net_metrics(
@@ -205,13 +227,16 @@ def test_static_bl_configuration_is_supported(asset_returns: pd.DataFrame) -> No
 
 
 def test_missing_internal_benchmark_date_is_rejected(
-    asset_returns: pd.DataFrame, benchmark: pd.Series,
+    asset_returns: pd.DataFrame,
+    benchmark: pd.Series,
 ) -> None:
     with pytest.raises(ValueError, match="missing dates"):
         compare_expected_return_models(
-            asset_returns, _neutral_config,
+            asset_returns,
+            _neutral_config,
             benchmark_returns=benchmark.drop(asset_returns.index[5]),
-            estimation_window=4, holding_period=2,
+            estimation_window=4,
+            holding_period=2,
         )
 
 
@@ -221,13 +246,19 @@ def test_non_overlapping_benchmark_is_rejected(
     benchmark = pd.Series([0.01, 0.02], index=pd.bdate_range("2025-01-01", periods=2))
     with pytest.raises(ValueError, match="share at least two OOS dates"):
         compare_expected_return_models(
-            asset_returns, _neutral_config, benchmark_returns=benchmark,
-            estimation_window=4, holding_period=2,
+            asset_returns,
+            _neutral_config,
+            benchmark_returns=benchmark,
+            estimation_window=4,
+            holding_period=2,
         )
 
 
 def test_comparison_requires_bl_configuration(asset_returns: pd.DataFrame) -> None:
     with pytest.raises(ValueError, match="requires a BlackLittermanConfig"):
         compare_expected_return_models(
-            asset_returns, None, estimation_window=4, holding_period=2,
+            asset_returns,
+            None,
+            estimation_window=4,
+            holding_period=2,
         )

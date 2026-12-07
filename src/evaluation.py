@@ -60,9 +60,7 @@ def compare_strategies(
         }
     ).T
     comparison.index.name = "Strategy"
-    comparison = comparison[
-        ["cagr", "volatility", "sharpe", "max_drawdown"]
-    ]
+    comparison = comparison[["cagr", "volatility", "sharpe", "max_drawdown"]]
     comparison.attrs = {
         "start_date": aligned.index[0],
         "end_date": aligned.index[-1],
@@ -106,9 +104,7 @@ def compare_turnover(
         }
     ).T
     comparison.index.name = "Strategy"
-    return comparison[
-        ["average_turnover", "total_turnover", "maximum_turnover"]
-    ]
+    return comparison[["average_turnover", "total_turnover", "maximum_turnover"]]
 
 
 def average_target_weight_change(target_weights: pd.DataFrame) -> float:
@@ -289,9 +285,8 @@ def _summarize_covariance_results(
     for key, result in results.items():
         strategy, covariance_method = key
         summary = performance_summary(aligned_net_returns[key], risk_free_rate)
-        in_common_period = (
-            (result.turnover.index >= start_date)
-            & (result.turnover.index <= end_date)
+        in_common_period = (result.turnover.index >= start_date) & (
+            result.turnover.index <= end_date
         )
         turnover = result.turnover.loc[in_common_period]
         if turnover.empty:
@@ -415,8 +410,7 @@ def _summarize_frequency_results(
         strategy, holding_period = key
         summary = performance_summary(aligned_net_returns[key], risk_free_rate)
         turnover = result.turnover.loc[
-            (result.turnover.index >= start_date)
-            & (result.turnover.index <= end_date)
+            (result.turnover.index >= start_date) & (result.turnover.index <= end_date)
         ]
         turnover_metrics = turnover_summary(turnover)
         costs = result.transaction_costs.reindex(turnover.index)
@@ -434,9 +428,7 @@ def _summarize_frequency_results(
             }
         )
 
-    comparison = pd.DataFrame(rows).set_index(
-        ["strategy", "holding_period"]
-    )
+    comparison = pd.DataFrame(rows).set_index(["strategy", "holding_period"])
     comparison.attrs = {
         "start_date": start_date,
         "end_date": end_date,

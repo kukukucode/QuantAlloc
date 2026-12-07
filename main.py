@@ -5,11 +5,11 @@ from pathlib import Path
 import pandas as pd
 
 from src.backtest import BacktestResult, BlackLittermanConfig, walk_forward_backtest
-from src.bootstrap import bootstrap_portfolio_summary
 from src.benchmark import (
     calculate_benchmark_returns,
     compare_with_benchmark,
 )
+from src.bootstrap import bootstrap_portfolio_summary
 from src.data_provider import fetch_prices
 from src.diversification import (
     correlation_matrix,
@@ -128,10 +128,7 @@ def print_diversification_analysis(
 
     print("\nConcentration")
     print(f"HHI                        : {hhi(weights):.4f}")
-    print(
-        "Effective Number of Assets : "
-        f"{effective_number_of_assets(weights):.2f}"
-    )
+    print(f"Effective Number of Assets : {effective_number_of_assets(weights):.2f}")
 
     contributions = risk_contribution(weights, covariance)
     risk_table = contributions[["weight", "risk_contribution_pct"]].copy()
@@ -183,13 +180,9 @@ def print_optimization_analysis(
     for label, key, is_percentage in rows:
         values = [performance[name][key] for name in portfolios]
         formatted = [
-            f"{value:.2%}" if is_percentage else f"{value:.2f}"
-            for value in values
+            f"{value:.2%}" if is_percentage else f"{value:.2f}" for value in values
         ]
-        print(
-            f"{label:<18}{formatted[0]:>14}"
-            f"{formatted[1]:>16}{formatted[2]:>14}"
-        )
+        print(f"{label:<18}{formatted[0]:>14}{formatted[1]:>16}{formatted[2]:>14}")
 
     frontier_table = frontier.copy()
     frontier_table.columns = ["Return", "Volatility"]
@@ -279,10 +272,7 @@ def print_turnover_analysis(
     print(history.map(lambda value: f"{value:.2%}").to_string())
 
     print("\nTurnover Summary")
-    print(
-        f"{'Strategy':<20}{'Average':>12}"
-        f"{'Total':>12}{'Maximum':>12}"
-    )
+    print(f"{'Strategy':<20}{'Average':>12}{'Total':>12}{'Maximum':>12}")
     for name, values in summary.iterrows():
         print(
             f"{name:<20}{values['average_turnover']:>11.2%}"
@@ -303,10 +293,7 @@ def print_gross_net_comparison(
     start = net.attrs["start_date"]
     end = net.attrs["end_date"]
     print("\nGross vs Net CAGR")
-    print(
-        f"{'Strategy':<20}{'Gross':>12}{'Net':>12}"
-        f"{'Total Cost':>14}"
-    )
+    print(f"{'Strategy':<20}{'Gross':>12}{'Net':>12}{'Total Cost':>14}")
     for strategy, label in STRATEGY_LABELS.items():
         print(
             f"{label:<20}{gross.loc[label, 'cagr']:>11.2%}"
@@ -335,10 +322,7 @@ def print_frequency_comparison(comparison: pd.DataFrame) -> None:
     end_date = comparison.attrs["end_date"].date()
     print(f"\nCommon Frequency OOS Period: {start_date} -> {end_date}")
     print(f"Observations: {comparison.attrs['observations']}")
-    print(
-        "Transaction Cost Rate: "
-        f"{comparison.attrs['transaction_cost_rate']:.2%}"
-    )
+    print(f"Transaction Cost Rate: {comparison.attrs['transaction_cost_rate']:.2%}")
 
 
 def print_covariance_estimator_comparison(
@@ -462,9 +446,7 @@ def main() -> None:
         historical_returns,
         annualized_covariance,
     )
-    risk_parity_weights = equal_risk_contribution_weights(
-        annualized_covariance
-    )
+    risk_parity_weights = equal_risk_contribution_weights(annualized_covariance)
     frontier = efficient_frontier(
         historical_returns,
         annualized_covariance,
@@ -557,7 +539,6 @@ def main() -> None:
         covariance_method="sample",
     )
 
-
     bootstrap_summary = bootstrap_portfolio_summary(
         asset_returns,
         weights,
@@ -603,7 +584,9 @@ def main() -> None:
         for strategy, backtest in chart_results.items()
     } | {"TOPIX": benchmark_returns}
     chart_paths = [
-        plot_cumulative_returns(chart_returns, CHART_OUTPUT_DIR / "net_cumulative_returns.png"),
+        plot_cumulative_returns(
+            chart_returns, CHART_OUTPUT_DIR / "net_cumulative_returns.png"
+        ),
         plot_drawdowns(chart_returns, CHART_OUTPUT_DIR / "net_drawdowns.png"),
     ]
     chart_paths.extend(

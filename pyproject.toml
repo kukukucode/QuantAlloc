@@ -1,21 +1,89 @@
 [project]
 name = "quantalloc"
 version = "0.35.0"
-requires-python = "==3.12.*"
+# 下限 3.11 は fastapi>=0.165 の Requires-Python (>=3.11) に合わせたもの。
+# 3.10 では fastapi>=0.165 が解決できないことを pip dry-run で確認済み。
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "fastapi>=0.165,<1",
-    "matplotlib",
     "numpy",
     "openpyxl>=3.1,<4",
     "pandas",
+    "pydantic>=2,<3",
     "scikit-learn",
     "scipy",
     "threadpoolctl",
     "yfinance",
 ]
 
+# Vercel installs project.dependencies only. The local UI and CLI server
+# must not pull Streamlit/pyarrow and plotting libraries into its function.
+[dependency-groups]
+local = [
+    "matplotlib",
+    "streamlit>=1.49,<2",
+    "uvicorn>=0.30,<1",
+]
+dev = [
+    "httpx>=0.27,<1",
+    "mypy",
+    "pytest",
+    "ruff",
+]
+
 [tool.uv]
 package = false
+default-groups = []
 
 [tool.vercel]
 entrypoint = "src.vercel_app:app"
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint.per-file-ignores]
+# 既存の公開 API は「型が違う引数も ValueError で返す」契約で、
+# テストもその挙動を前提にしている。TypeError への変更は挙動変更に
+# なるため、この 5 ファイルでは TRY004 のみ対象外とする。
+"src/backtest.py" = ["TRY004"]
+"src/black_litterman.py" = ["TRY004"]
+"src/covariance.py" = ["TRY004"]
+"src/diversification.py" = ["TRY004"]
+"src/optimization.py" = ["TRY004"]
+
+[tool.mypy]
+python_version = "3.11"
+files = "src,main.py,app.py,benchmarks"
+# pandas などスタブ未提供ライブラリの import は段階的導入のため許容する。
+ignore_missing_imports = true
+show_error_codes = true
+warn_unused_configs = true
+
+# 段階的導入: 既存の型不整合が残るモジュールは、該当するエラーコード
+# のみをモジュール単位で無効化する。新規・他のモジュールは通常どおり
+# チェックされる。型注釈を直したら override ごと外すこと。
+[[tool.mypy.overrides]]
+module = "src.evaluation"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "src.sensitivity"
+disable_error_code = ["arg-type", "assignment", "index"]
+
+[[tool.mypy.overrides]]
+module = "src.api"
+disable_error_code = ["arg-type", "index"]
+
+[[tool.mypy.overrides]]
+module = "src.export_verify"
+disable_error_code = ["arg-type", "assignment"]
+
+[[tool.mypy.overrides]]
+module = "src.optimization"
+disable_error_code = ["operator"]
+
+[[tool.mypy.overrides]]
+# Streamlit のウィジェット戻り値は Optional / Any が多く、UI 接続層の
+# app.py では値の受け渡しに関するコードを段階的導入の対象外とする。
+module = "app"
+disable_error_code = ["arg-type", "call-overload", "index", "operator"]

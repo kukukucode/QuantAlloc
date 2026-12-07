@@ -418,9 +418,9 @@ def test_black_litterman_posterior_matches_formula(
     omega = view_uncertainty.to_numpy()
     prior_precision = np.linalg.inv(tau * sigma)
     view_precision = np.linalg.inv(omega)
-    expected_values = np.linalg.inv(
-        prior_precision + p.T @ view_precision @ p
-    ) @ (prior_precision @ pi + p.T @ view_precision @ q)
+    expected_values = np.linalg.inv(prior_precision + p.T @ view_precision @ p) @ (
+        prior_precision @ pi + p.T @ view_precision @ q
+    )
     expected = pd.Series(
         expected_values,
         index=covariance.columns,
@@ -434,11 +434,13 @@ def test_black_litterman_posterior_matches_formula(
 def test_posterior_is_stable_for_nearly_singular_covariance(gap: float) -> None:
     covariance = pd.DataFrame(
         [[0.04, 0.04 * (1.0 - gap)], [0.04 * (1.0 - gap), 0.04]],
-        index=["A", "B"], columns=["A", "B"],
+        index=["A", "B"],
+        columns=["A", "B"],
     )
     prior = pd.Series({"A": 0.05, "B": 0.04})
     result = black_litterman_posterior(
-        prior, covariance,
+        prior,
+        covariance,
         pd.DataFrame([[1.0, 0.0]], index=["view"], columns=["A", "B"]),
         pd.Series({"view": 0.10}),
         pd.DataFrame([[0.001]], index=["view"], columns=["view"]),
@@ -459,7 +461,8 @@ def test_posterior_matches_precision_formula_with_correlated_views(
     prior = pd.Series({"A": 0.07, "B": 0.105})
     p = pd.DataFrame(
         [[1.0, -1.0], [1.0, 0.0]],
-        index=["relative", "absolute"], columns=covariance.columns,
+        index=["relative", "absolute"],
+        columns=covariance.columns,
     )
     q = pd.Series({"relative": 0.02, "absolute": 0.1})
     omega = pd.DataFrame(
@@ -473,13 +476,15 @@ def test_posterior_matches_precision_formula_with_correlated_views(
         + p.to_numpy().T @ view_precision @ q.to_numpy(),
     )
     result = black_litterman_posterior(
-        prior.reindex(["B", "A"]), covariance, p[["B", "A"]],
+        prior.reindex(["B", "A"]),
+        covariance,
+        p[["B", "A"]],
         q.reindex(["absolute", "relative"]),
-        omega.reindex(index=["absolute", "relative"],
-                      columns=["absolute", "relative"]),
+        omega.reindex(index=["absolute", "relative"], columns=["absolute", "relative"]),
     )
     pd.testing.assert_series_equal(
         result,
         pd.Series(expected, index=covariance.columns, name="black_litterman_return"),
-        rtol=1e-12, atol=1e-14,
+        rtol=1e-12,
+        atol=1e-14,
     )

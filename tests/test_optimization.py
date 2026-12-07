@@ -89,7 +89,8 @@ def test_portfolio_performance_rejects_nonfinite_risk_free_rate(
         portfolio_performance(
             pd.Series({"A": 0.5, "B": 0.5}),
             pd.Series({"A": 0.20, "B": 0.10}),
-            covariance, risk_free_rate=risk_free_rate,
+            covariance,
+            risk_free_rate=risk_free_rate,
         )
 
 
@@ -175,7 +176,9 @@ def test_frontier_preserves_targets_when_covariance_is_small() -> None:
         ((1.0 - weight_b) ** 2 * 0.04 + weight_b**2 * 0.16) * 1e-6
     )
     assert result["return"].to_numpy() == pytest.approx(targets, abs=1e-8)
-    assert result["volatility"].to_numpy() == pytest.approx(expected_volatility, rel=1e-5)
+    assert result["volatility"].to_numpy() == pytest.approx(
+        expected_volatility, rel=1e-5
+    )
 
 
 def test_optimization_rejects_duplicate_expected_return_assets(
