@@ -24,9 +24,7 @@ from src.metrics import (
 def test_performance_summary_uses_existing_metrics() -> None:
     returns = pd.Series(
         [0.01, -0.02, 0.03],
-        index=pd.to_datetime(
-            ["2024-01-02", "2024-01-03", "2024-01-04"]
-        ),
+        index=pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]),
     )
 
     result = performance_summary(returns)
@@ -343,9 +341,7 @@ def test_covariance_comparison_aligns_topix_to_common_dates() -> None:
     assert result.attrs["start_date"] == index[4]
     assert result.attrs["end_date"] == index[-1]
     assert result.attrs["observations"] == 16
-    assert np.isnan(
-        result.loc[("TOPIX", "benchmark"), "average_turnover"]
-    )
+    assert np.isnan(result.loc[("TOPIX", "benchmark"), "average_turnover"])
 
 
 def test_covariance_comparison_rejects_invalid_method() -> None:
