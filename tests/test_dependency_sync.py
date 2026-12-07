@@ -62,7 +62,9 @@ def test_vercel_runtime_excludes_local_and_dev_tools() -> None:
         sync.normalize_dependency(spec)[0]
         for spec in data["dependency-groups"]["local"]
     }
-    dev = {sync.normalize_dependency(spec)[0] for spec in data["dependency-groups"]["dev"]}
+    dev = {
+        sync.normalize_dependency(spec)[0] for spec in data["dependency-groups"]["dev"]
+    }
     required = {
         "fastapi",
         "numpy",

@@ -13,7 +13,9 @@ def main() -> None:
 
     # The deployment should not install the local GUI or development tools.
     for name in ("streamlit", "matplotlib", "mypy", "ruff", "pytest"):
-        assert importlib.util.find_spec(name) is None, f"Unexpected runtime tool: {name}"
+        assert importlib.util.find_spec(name) is None, (
+            f"Unexpected runtime tool: {name}"
+        )
 
     from src.vercel_app import app
 
@@ -46,7 +48,9 @@ def main() -> None:
             receive,
             send,
         )
-        start = next(event for event in events if event["type"] == "http.response.start")
+        start = next(
+            event for event in events if event["type"] == "http.response.start"
+        )
         assert start["status"] == 200, events
         body = b"".join(
             event.get("body", b"")
