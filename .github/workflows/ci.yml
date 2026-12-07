@@ -17,7 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.10"
           - "3.11"
           - "3.12"
 
@@ -42,13 +41,16 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q src tests main.py app.py
 
+      - name: Verify dependency definitions
+        run: python scripts/check_dependency_sync.py
+
       - name: Ruff lint and format
         run: |
-          python -m pip install ruff
-          python -m ruff check src/bootstrap.py src/fast_backend.py tests/test_bootstrap.py tests/test_fast_backend.py
-          python -m ruff format --check src/bootstrap.py src/fast_backend.py tests/test_bootstrap.py tests/test_fast_backend.py
-          python -m ruff check src/risk.py src/rolling.py src/stress.py src/factor.py src/export.py src/export_verify.py src/sensitivity.py src/hrp.py src/dashboard_settings.py src/dashboard.py app.py tests/test_tail_risk.py tests/test_tail_risk_dashboard.py tests/test_strategy_comparison.py tests/test_rolling.py tests/test_rolling_dashboard.py tests/test_stress.py tests/test_stress_dashboard.py tests/test_factor.py tests/test_factor_dashboard.py tests/test_sensitivity.py tests/test_hrp.py tests/test_parallel_sensitivity.py tests/test_sensitivity_dashboard.py tests/test_dashboard_settings.py tests/test_export.py tests/test_export_verify.py tests/test_app.py
-          python -m ruff format --check src/risk.py src/rolling.py src/stress.py src/factor.py src/export.py src/export_verify.py src/sensitivity.py src/hrp.py src/dashboard_settings.py src/dashboard.py app.py tests/test_tail_risk.py tests/test_tail_risk_dashboard.py tests/test_strategy_comparison.py tests/test_rolling.py tests/test_rolling_dashboard.py tests/test_stress.py tests/test_stress_dashboard.py tests/test_factor.py tests/test_factor_dashboard.py tests/test_sensitivity.py tests/test_hrp.py tests/test_parallel_sensitivity.py tests/test_sensitivity_dashboard.py tests/test_dashboard_settings.py tests/test_export.py tests/test_export_verify.py tests/test_app.py
+          python -m ruff check src tests main.py app.py benchmarks scripts/check_dependency_sync.py
+          python -m ruff format --check src tests main.py app.py benchmarks scripts/check_dependency_sync.py
+
+      - name: Mypy
+        run: python -m mypy
 
       - name: Run test suite
         run: python -m pytest -q
