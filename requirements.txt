@@ -1,6 +1,7 @@
 # このファイルは pyproject.toml（正本）の依存定義を pip / CI / Vercel 向けに
 # 写したものです。依存を変更するときは pyproject.toml を先に直し、
-# このファイルにも同じ内容を反映してください。
+# このファイルにも同じ内容を反映してください。一致は
+# scripts/check_dependency_sync.py（pytest でも自動検証）で確認できます。
 # --- runtime (pyproject.toml の project.dependencies と一致) ---
 numpy
 pandas

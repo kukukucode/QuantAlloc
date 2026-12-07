@@ -21,7 +21,7 @@
 
 ## 実行方法
 
-Python 3.10以降を使用します。
+Python 3.11以降を使用します。
 
 ```bash
 python -m pip install -r requirements.txt
