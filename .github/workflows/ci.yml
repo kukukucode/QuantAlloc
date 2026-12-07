@@ -46,11 +46,36 @@ jobs:
 
       - name: Ruff lint and format
         run: |
-          python -m ruff check src tests main.py app.py benchmarks scripts/check_dependency_sync.py
-          python -m ruff format --check src tests main.py app.py benchmarks scripts/check_dependency_sync.py
+          python -m ruff check src tests main.py app.py benchmarks scripts/check_dependency_sync.py scripts/check_vercel_runtime.py
+          python -m ruff format --check src tests main.py app.py benchmarks scripts/check_dependency_sync.py scripts/check_vercel_runtime.py
 
       - name: Mypy
         run: python -m mypy
 
       - name: Run test suite
         run: python -m pytest -q
+
+  vercel-runtime:
+    name: Vercel runtime only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install production Python dependencies in isolation
+        run: |
+          python -m venv "$RUNNER_TEMP/runtime-venv"
+          python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]))' > "$RUNNER_TEMP/runtime-requirements.txt"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip install -r "$RUNNER_TEMP/runtime-requirements.txt"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip check
+      - name: Build frontend
+        run: npm ci --prefix frontend --include=dev && npm run build --prefix frontend
+      - name: Smoke-test the Vercel entry point without local or dev dependencies
+        run: |
+          "$RUNNER_TEMP/runtime-venv/bin/python" scripts/check_vercel_runtime.py

@@ -21,7 +21,7 @@
 
 ## 実行方法
 
-Python 3.11以降を使用します。
+Python 3.11 または 3.12 を使用します。
 
 ```bash
 python -m pip install -r requirements.txt
@@ -35,6 +35,8 @@ python -m streamlit run app.py
 # テスト
 python -m pytest -q
 ```
+
+依存定義の正本は `pyproject.toml` です。Vercel は `project.dependencies` のみを使用し、Streamlit・Matplotlib・Uvicorn は `local` グループ、テスト・型検査ツールは `dev` グループに分離しています。`requirements.txt` はローカル実行・CI 用に全依存をまとめたものです。uv を使う場合は `uv sync --all-groups` で同じ範囲をインストールできます。
 
 ### Webフロントエンド
 

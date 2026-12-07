@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -48,3 +49,31 @@ def test_find_mismatches_reports_both_directions() -> None:
         "pyproject.toml に不足: fastapi>=0.115,<1",
         "pyproject.toml に不足: ruff",
     ]
+
+
+def test_vercel_runtime_excludes_local_and_dev_tools() -> None:
+    sync = _load_sync_module()
+    with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+        data = tomllib.load(fh)
+    runtime = {
+        sync.normalize_dependency(spec)[0] for spec in data["project"]["dependencies"]
+    }
+    local = {
+        sync.normalize_dependency(spec)[0]
+        for spec in data["dependency-groups"]["local"]
+    }
+    dev = {sync.normalize_dependency(spec)[0] for spec in data["dependency-groups"]["dev"]}
+    required = {
+        "fastapi",
+        "numpy",
+        "pandas",
+        "scipy",
+        "scikit-learn",
+        "yfinance",
+        "openpyxl",
+    }
+    assert required <= runtime
+    assert {"matplotlib", "streamlit", "uvicorn"} <= local
+    assert {"pytest", "ruff", "mypy", "httpx"} <= dev
+    assert runtime.isdisjoint(local | dev)
+    assert data["tool"]["uv"]["default-groups"] == []

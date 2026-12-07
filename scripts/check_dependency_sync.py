@@ -1,7 +1,7 @@
 """pyproject.toml と requirements.txt の依存定義が一致するか検証する。
 
-pyproject.toml を正本とし、requirements.txt は pip / CI / Vercel 向けの
-写しである。依存を変更したら両方を直し、このスクリプト（または
+pyproject.toml を正本とし、requirements.txt はローカル実行・CI 向けの
+runtime / local / dev 全依存の写しである。依存を変更したら両方を直し、このスクリプト（または
 tests/test_dependency_sync.py 経由の pytest）で一致を確認すること。
 
 使い方:
@@ -32,11 +32,12 @@ def normalize_dependency(spec: str) -> tuple[str, str]:
 
 
 def load_pyproject_dependencies(pyproject_path: Path) -> set[tuple[str, str]]:
-    """pyproject.toml の runtime + dev 依存を正規化した集合で返す。"""
+    """pyproject.toml の runtime と全依存グループを正規化した集合で返す。"""
     with pyproject_path.open("rb") as fh:
         data = tomllib.load(fh)
     specs = list(data["project"]["dependencies"])
-    specs += list(data.get("dependency-groups", {}).get("dev", []))
+    for group in data.get("dependency-groups", {}).values():
+        specs.extend(group)
     return {normalize_dependency(spec) for spec in specs}
 
 
