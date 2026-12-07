@@ -114,9 +114,7 @@ def test_bl_allocation_rejects_asset_mismatch(allocation_inputs: tuple) -> None:
     with pytest.raises(
         ValueError, match="equilibrium_returns and covariance assets must match"
     ):
-        black_litterman_weights(
-            prior.rename(index={"A": "C"}), covariance, p, q, omega
-        )
+        black_litterman_weights(prior.rename(index={"A": "C"}), covariance, p, q, omega)
 
 
 def test_bl_allocation_rejects_non_finite_risk_free_rate(

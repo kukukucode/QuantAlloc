@@ -25,9 +25,7 @@ def asset_returns() -> pd.DataFrame:
 def static_config() -> BlackLittermanConfig:
     return BlackLittermanConfig(
         market_weights=pd.Series({"B": 0.4, "A": 0.6}),
-        view_matrix=pd.DataFrame(
-            [[-1.0, 1.0]], index=["relative"], columns=["B", "A"]
-        ),
+        view_matrix=pd.DataFrame([[-1.0, 1.0]], index=["relative"], columns=["B", "A"]),
         view_returns=pd.Series({"relative": 0.02}),
         view_uncertainty=pd.DataFrame(
             [[0.002]], index=["relative"], columns=["relative"]
@@ -49,9 +47,7 @@ def _neutral_config(
         market_weights=market_weights,
         view_matrix=pd.DataFrame(np.eye(2), index=views, columns=["A", "B"]),
         view_returns=pd.Series(total_prior.to_numpy(), index=views),
-        view_uncertainty=pd.DataFrame(
-            np.eye(2) * 0.002, index=views, columns=views
-        ),
+        view_uncertainty=pd.DataFrame(np.eye(2) * 0.002, index=views, columns=views),
     )
 
 
@@ -81,7 +77,7 @@ def test_provider_receives_only_rolling_training_windows(
     assert len(seen) == len(result.periods) == 2
     for position, training in enumerate(seen):
         start = position * 2
-        pd.testing.assert_frame_equal(training, asset_returns.iloc[start:start + 4])
+        pd.testing.assert_frame_equal(training, asset_returns.iloc[start : start + 4])
         assert training.index[-1] < result.periods.iloc[position]["test_start"]
     expected = pd.DataFrame(
         [[0.6, 0.4], [0.6, 0.4]],
@@ -109,7 +105,7 @@ def test_static_config_reestimates_prior_and_covariance_each_period(
     )
 
     for period in range(2):
-        sigma = asset_returns.iloc[period * 2:period * 2 + 4].cov().to_numpy() * 252
+        sigma = asset_returns.iloc[period * 2 : period * 2 + 4].cov().to_numpy() * 252
         prior = 2.5 * sigma @ np.array([0.6, 0.4]) + 0.03
         p = np.array([1.0, -1.0])
         # Independent conditioning formula for one relative view.
@@ -207,29 +203,41 @@ def test_provider_cannot_mutate_engine_data(asset_returns: pd.DataFrame) -> None
 
 
 @pytest.mark.parametrize("config", [None, {}])
-def test_bl_requires_explicit_inputs(asset_returns: pd.DataFrame, config: object) -> None:
+def test_bl_requires_explicit_inputs(
+    asset_returns: pd.DataFrame, config: object
+) -> None:
     with pytest.raises(ValueError, match="requires a BlackLittermanConfig"):
         walk_forward_backtest(
-            asset_returns, "black_litterman", estimation_window=4,
-            holding_period=2, black_litterman=config,  # type: ignore[arg-type]
+            asset_returns,
+            "black_litterman",
+            estimation_window=4,
+            holding_period=2,
+            black_litterman=config,  # type: ignore[arg-type]
         )
 
 
 def test_invalid_provider_result_is_rejected(asset_returns: pd.DataFrame) -> None:
     with pytest.raises(ValueError, match="must resolve to a BlackLittermanConfig"):
         walk_forward_backtest(
-            asset_returns, "black_litterman", estimation_window=4,
-            holding_period=2, black_litterman=lambda training: None,
+            asset_returns,
+            "black_litterman",
+            estimation_window=4,
+            holding_period=2,
+            black_litterman=lambda training: None,
         )
 
 
 def test_bl_inputs_are_not_silently_ignored(
-    asset_returns: pd.DataFrame, static_config: BlackLittermanConfig,
+    asset_returns: pd.DataFrame,
+    static_config: BlackLittermanConfig,
 ) -> None:
     with pytest.raises(ValueError, match="BL inputs require strategy"):
         walk_forward_backtest(
-            asset_returns, "equal_weight", estimation_window=4,
-            holding_period=2, black_litterman=static_config,
+            asset_returns,
+            "equal_weight",
+            estimation_window=4,
+            holding_period=2,
+            black_litterman=static_config,
         )
 
 
@@ -248,18 +256,25 @@ def test_invalid_bl_config_fields_are_rejected(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         walk_forward_backtest(
-            asset_returns, "black_litterman", estimation_window=4,
-            holding_period=2, black_litterman=replace(static_config, **changes),
+            asset_returns,
+            "black_litterman",
+            estimation_window=4,
+            holding_period=2,
+            black_litterman=replace(static_config, **changes),
         )
 
 
 def test_singular_covariance_does_not_fall_back_to_another_strategy(
-    asset_returns: pd.DataFrame, static_config: BlackLittermanConfig,
+    asset_returns: pd.DataFrame,
+    static_config: BlackLittermanConfig,
 ) -> None:
     singular = asset_returns.copy()
     singular.iloc[:4] = 0.0
     with pytest.raises(ValueError, match="must be invertible"):
         walk_forward_backtest(
-            singular, "black_litterman", estimation_window=4,
-            holding_period=2, black_litterman=static_config,
+            singular,
+            "black_litterman",
+            estimation_window=4,
+            holding_period=2,
+            black_litterman=static_config,
         )

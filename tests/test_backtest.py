@@ -262,12 +262,8 @@ def test_turnover_uses_drifted_pre_rebalance_weights() -> None:
 
     pre_rebalance_a = 0.5 * 1.10 / (0.5 * 1.10 + 0.5)
     expected_turnover = 2 * abs(0.5 - pre_rebalance_a)
-    assert result.turnover.to_list() == pytest.approx(
-        [0.0, expected_turnover]
-    )
-    assert result.pre_rebalance_weights.iloc[1, 0] == pytest.approx(
-        pre_rebalance_a
-    )
+    assert result.turnover.to_list() == pytest.approx([0.0, expected_turnover])
+    assert result.pre_rebalance_weights.iloc[1, 0] == pytest.approx(pre_rebalance_a)
 
 
 def test_transaction_cost_is_applied_to_first_return_after_rebalance() -> None:
@@ -293,11 +289,9 @@ def test_transaction_cost_is_applied_to_first_return_after_rebalance() -> None:
         result.turnover.iloc[1] * 0.01
     )
     second_rebalance = result.transaction_costs.index[1]
-    expected_net_return = (
-        (1.0 + result.gross_returns.loc[second_rebalance])
-        * (1.0 - result.transaction_costs.iloc[1])
-        - 1.0
-    )
+    expected_net_return = (1.0 + result.gross_returns.loc[second_rebalance]) * (
+        1.0 - result.transaction_costs.iloc[1]
+    ) - 1.0
     assert result.net_returns.loc[second_rebalance] == pytest.approx(
         expected_net_return
     )
@@ -322,12 +316,8 @@ def test_zero_cost_makes_gross_and_net_returns_equal(
 def test_backtest_rejects_costs_consuming_portfolio_value(
     monkeypatch, cost_rate: float
 ) -> None:
-    targets = iter([
-        pd.Series({"A": 0.0, "B": 1.0}), pd.Series({"A": 1.0, "B": 0.0})
-    ])
-    monkeypatch.setattr(
-        "src.backtest._calculate_weights", lambda *args: next(targets)
-    )
+    targets = iter([pd.Series({"A": 0.0, "B": 1.0}), pd.Series({"A": 1.0, "B": 0.0})])
+    monkeypatch.setattr("src.backtest._calculate_weights", lambda *args: next(targets))
     returns = pd.DataFrame(
         {"A": [0.0] * 6, "B": [0.0] * 6},
         index=pd.bdate_range("2024-01-01", periods=6),
@@ -336,24 +326,26 @@ def test_backtest_rejects_costs_consuming_portfolio_value(
         ValueError, match="transaction costs must be less than portfolio value"
     ):
         walk_forward_backtest(
-            returns, "maximum_sharpe", estimation_window=2, holding_period=2,
+            returns,
+            "maximum_sharpe",
+            estimation_window=2,
+            holding_period=2,
             transaction_cost_rate=cost_rate,
         )
 
 
 def test_backtest_allows_affordable_costs_at_maximum_turnover(monkeypatch) -> None:
-    targets = iter([
-        pd.Series({"A": 0.0, "B": 1.0}), pd.Series({"A": 1.0, "B": 0.0})
-    ])
-    monkeypatch.setattr(
-        "src.backtest._calculate_weights", lambda *args: next(targets)
-    )
+    targets = iter([pd.Series({"A": 0.0, "B": 1.0}), pd.Series({"A": 1.0, "B": 0.0})])
+    monkeypatch.setattr("src.backtest._calculate_weights", lambda *args: next(targets))
     returns = pd.DataFrame(
         {"A": [0.0] * 6, "B": [0.0] * 6},
         index=pd.bdate_range("2024-01-01", periods=6),
     )
     result = walk_forward_backtest(
-        returns, "maximum_sharpe", estimation_window=2, holding_period=2,
+        returns,
+        "maximum_sharpe",
+        estimation_window=2,
+        holding_period=2,
         transaction_cost_rate=0.49,
     )
     assert result.turnover.iloc[1] == pytest.approx(2.0)
