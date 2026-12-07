@@ -75,9 +75,7 @@ def _align_return_series(
     start_date = max(returns.index[0] for returns in validated.values())
     end_date = min(returns.index[-1] for returns in validated.values())
     aligned = pd.concat(validated, axis=1, join="outer", sort=True)
-    aligned = aligned.loc[
-        (aligned.index >= start_date) & (aligned.index <= end_date)
-    ]
+    aligned = aligned.loc[(aligned.index >= start_date) & (aligned.index <= end_date)]
     if len(aligned) < 2:
         raise ValueError(minimum_error)
     if aligned.isna().any().any():

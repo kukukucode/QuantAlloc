@@ -38,10 +38,7 @@ def validate_views(
     if set(view_returns.index) != set(pick_matrix.index):
         raise ValueError("pick_matrix and view_returns views must match")
 
-    if (
-        not isinstance(view_uncertainty, pd.DataFrame)
-        or view_uncertainty.empty
-    ):
+    if not isinstance(view_uncertainty, pd.DataFrame) or view_uncertainty.empty:
         raise ValueError("view_uncertainty must be a non-empty DataFrame")
     if view_uncertainty.shape[0] != view_uncertainty.shape[1]:
         raise ValueError("view_uncertainty must be square")
@@ -52,9 +49,7 @@ def validate_views(
     if set(view_uncertainty.index) != set(pick_matrix.index) or set(
         view_uncertainty.columns
     ) != set(pick_matrix.index):
-        raise ValueError(
-            "pick_matrix and view_uncertainty views must match"
-        )
+        raise ValueError("pick_matrix and view_uncertainty views must match")
 
     try:
         validated_pick_matrix = pick_matrix.apply(
@@ -72,9 +67,7 @@ def validate_views(
     except (TypeError, ValueError) as exc:
         raise ValueError("P, Q, and Omega must be numeric") from exc
 
-    validated_pick_matrix = validated_pick_matrix.reindex(
-        columns=asset_index
-    )
+    validated_pick_matrix = validated_pick_matrix.reindex(columns=asset_index)
     view_index = validated_pick_matrix.index
     validated_view_returns = validated_view_returns.reindex(view_index)
     validated_view_uncertainty = validated_view_uncertainty.reindex(
@@ -126,9 +119,7 @@ def black_litterman_posterior(
     if equilibrium_returns.index.has_duplicates:
         raise ValueError("equilibrium_returns index must be unique")
     if set(equilibrium_returns.index) != set(assets):
-        raise ValueError(
-            "equilibrium_returns and covariance assets must match"
-        )
+        raise ValueError("equilibrium_returns and covariance assets must match")
 
     if isinstance(tau, bool):
         raise ValueError("tau must be a positive finite number")
@@ -140,16 +131,18 @@ def black_litterman_posterior(
         raise ValueError("tau must be a positive finite number")
 
     try:
-        validated_equilibrium_returns = pd.to_numeric(
-            equilibrium_returns,
-            errors="raise",
-        ).astype(float).reindex(assets)
+        validated_equilibrium_returns = (
+            pd.to_numeric(
+                equilibrium_returns,
+                errors="raise",
+            )
+            .astype(float)
+            .reindex(assets)
+        )
     except (TypeError, ValueError) as exc:
         raise ValueError("equilibrium_returns must be numeric") from exc
     if not np.isfinite(validated_equilibrium_returns.to_numpy()).all():
-        raise ValueError(
-            "equilibrium_returns must contain only finite values"
-        )
+        raise ValueError("equilibrium_returns must contain only finite values")
 
     p, q, omega = validate_views(
         view_matrix,
@@ -167,12 +160,11 @@ def black_litterman_posterior(
         covariance_with_views = tau_covariance @ p_values.T
         view_covariance = omega.to_numpy() + p_values @ covariance_with_views
         posterior_mean = prior + covariance_with_views @ np.linalg.solve(
-            view_covariance, q.to_numpy() - p_values @ prior,
+            view_covariance,
+            q.to_numpy() - p_values @ prior,
         )
     except np.linalg.LinAlgError as exc:
-        raise ValueError(
-            "covariance and view_uncertainty must be invertible"
-        ) from exc
+        raise ValueError("covariance and view_uncertainty must be invertible") from exc
 
     return pd.Series(
         posterior_mean,
@@ -196,13 +188,8 @@ def implied_equilibrium_returns(
     try:
         validated_risk_aversion = float(risk_aversion)
     except (TypeError, ValueError) as exc:
-        raise ValueError(
-            "risk_aversion must be a positive finite number"
-        ) from exc
-    if (
-        not math.isfinite(validated_risk_aversion)
-        or validated_risk_aversion <= 0.0
-    ):
+        raise ValueError("risk_aversion must be a positive finite number") from exc
+    if not math.isfinite(validated_risk_aversion) or validated_risk_aversion <= 0.0:
         raise ValueError("risk_aversion must be a positive finite number")
 
     validated_covariance = validate_covariance(covariance)
@@ -214,8 +201,7 @@ def implied_equilibrium_returns(
         list(validated_covariance.columns),
     ).reindex(validated_covariance.columns)
     implied_returns = (
-        validated_covariance.dot(validated_weights)
-        * validated_risk_aversion
+        validated_covariance.dot(validated_weights) * validated_risk_aversion
     )
     implied_returns.name = "implied_equilibrium_return"
     return implied_returns
