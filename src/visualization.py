@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
-import numpy as np
-import pandas as pd
 
 from src.evaluation import _align_strategy_returns
 from src.metrics import wealth_index
@@ -70,7 +70,9 @@ def plot_cumulative_returns(
 ) -> Path:
     """Save common-period cumulative returns; callers supply net or gross data."""
     return _plot_return_paths(
-        cumulative_return_paths(strategy_returns), output_path, title,
+        cumulative_return_paths(strategy_returns),
+        output_path,
+        title,
         "Cumulative return",
     )
 
@@ -83,7 +85,10 @@ def plot_drawdowns(
 ) -> Path:
     """Save common-period drawdowns without dropping initial losses."""
     return _plot_return_paths(
-        drawdown_paths(strategy_returns), output_path, title, "Drawdown",
+        drawdown_paths(strategy_returns),
+        output_path,
+        title,
+        "Drawdown",
     )
 
 
@@ -125,8 +130,12 @@ def plot_weight_history(
     )
     axis = figure.subplots()
     image = axis.imshow(
-        validated.to_numpy().T, aspect="auto", interpolation="nearest",
-        vmin=0.0, vmax=1.0, cmap="Blues",
+        validated.to_numpy().T,
+        aspect="auto",
+        interpolation="nearest",
+        vmin=0.0,
+        vmax=1.0,
+        cmap="Blues",
     )
     ticks = np.linspace(0, len(validated) - 1, min(8, len(validated)), dtype=int)
     axis.set_xticks(ticks, validated.index[ticks].strftime("%Y-%m-%d"))
