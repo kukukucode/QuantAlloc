@@ -5,6 +5,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from src.validation import validate_periods_per_year
+
 
 def rolling_risk_metrics(
     returns: pd.DataFrame,
@@ -27,12 +29,7 @@ def rolling_risk_metrics(
     if isinstance(window, bool) or not isinstance(window, int) or window < 2:
         raise ValueError("window must be an integer >= 2")
 
-    if (
-        isinstance(periods_per_year, bool)
-        or not isinstance(periods_per_year, int)
-        or periods_per_year <= 0
-    ):
-        raise ValueError("periods_per_year must be a positive integer")
+    validate_periods_per_year(periods_per_year)
 
     try:
         validated = returns.apply(pd.to_numeric, errors="raise").astype(float)

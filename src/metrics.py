@@ -5,6 +5,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from src.validation import validate_periods_per_year as _validate_periods_per_year
+
 
 def _validated_returns(returns: pd.Series) -> pd.Series:
     if not isinstance(returns, pd.Series) or returns.empty:
@@ -21,15 +23,6 @@ def _validated_returns(returns: pd.Series) -> pd.Series:
         raise ValueError("returns must not be less than -100%")
 
     return validated
-
-
-def _validate_periods_per_year(periods_per_year: int) -> None:
-    if (
-        isinstance(periods_per_year, bool)
-        or not isinstance(periods_per_year, int)
-        or periods_per_year <= 0
-    ):
-        raise ValueError("periods_per_year must be a positive integer")
 
 
 def wealth_index(
