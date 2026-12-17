@@ -13,7 +13,15 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from src.dashboard_settings import DashboardSettings
-from src.data_provider import fetch_prices
+from src.data_provider import fetch_liquidity_history, fetch_prices
+from src.execution import (
+    IMPACT_COEFFICIENT,
+    LIQUIDITY_WINDOW,
+    LargestOrder,
+    MissingLiquidity,
+    order_fractions,
+    replay_with_impact,
+)
 from src.fund_data import FUND_NAMES, fetch_fund_prices, search_funds
 from src.metrics import (
     annualized_volatility,
@@ -38,7 +46,7 @@ from src.symbol_search import (
     search_japanese_symbols,
     search_us_symbols,
 )
-from src.web_analysis import NoEvaluationData, run_web_analysis
+from src.web_analysis import NoEvaluationData, WebAnalysis, run_web_analysis
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title="QuantAlloc", version="0.35")
@@ -120,6 +128,7 @@ class AnalysisRequest(DateRange):
     benchmarks: list[BenchmarkId] | None = Field(
         default=None, min_length=1, max_length=len(BENCHMARKS)
     )
+    impact_initial_capital: FiniteFloat | None = Field(default=None, gt=0)
 
 
 class AnalysisConfig(BaseModel):
@@ -155,12 +164,23 @@ class ReturnPoint(BaseModel):
     strategy: FiniteFloat
     benchmark: FiniteFloat
     benchmarks: dict[BenchmarkId, FiniteFloat]
+    impact: FiniteFloat | None = None
 
 
 class BenchmarkComparison(BaseModel):
     id: BenchmarkId
     label: str
     score: PortfolioScore | None
+
+
+class ExecutionComparison(BaseModel):
+    fixed_cost_bps: int
+    coefficient: float = IMPACT_COEFFICIENT
+    window: int = LIQUIDITY_WINDOW
+    performance: PerformanceRow | None = None
+    impact_cost: FiniteFloat | None = None
+    largest_order: LargestOrder | None = None
+    unavailable_reason: str | None = None
 
 
 class AnalysisResponse(BaseModel):
@@ -180,6 +200,7 @@ class AnalysisResponse(BaseModel):
     score: PortfolioScore | None
     benchmarks: list[BenchmarkComparison]
     cumulative_returns: list[ReturnPoint]
+    execution: ExecutionComparison | None = None
 
 
 class InstrumentSearchResult(BaseModel):
@@ -258,7 +279,7 @@ def _load_analysis_prices(
     benchmark_assets: dict[BenchmarkId, list[str]],
     start: str,
     end: str,
-) -> tuple[pd.DataFrame, pd.DataFrame, set[date], bool]:
+) -> tuple[pd.DataFrame, pd.DataFrame, set[date], bool, pd.Series | None]:
     benchmark_symbols = list(
         dict.fromkeys(
             symbol for symbols in benchmark_assets.values() for symbol in symbols
@@ -300,6 +321,7 @@ def _load_analysis_prices(
         prices = fetch_prices(query, start, end, fill_missing=False)
 
     prices = prices.where(np.isfinite(prices) & (prices > 0))
+    fx_history = prices.get(USDJPY_TICKER)
     prices = prices.loc[prices[calendar_tickers].notna().all(axis=1)]
     prices = _combine_prices(
         prices, list(dict.fromkeys([*symbols, *prices.columns])), start, end
@@ -319,7 +341,96 @@ def _load_analysis_prices(
         prices[to_convert] = prices[to_convert].mul(
             fx if base_is_yen else 1.0 / fx, axis=0
         )
-    return prices[tickers], prices[benchmark_symbols], missing_fx, cross_market
+    return (
+        prices[tickers],
+        prices[benchmark_symbols],
+        missing_fx,
+        cross_market,
+        fx_history,
+    )
+
+
+def _performance_row(
+    label: str,
+    series: pd.Series,
+    period_return: float,
+    annualized: bool,
+    periods_per_year: int,
+) -> PerformanceRow:
+    return PerformanceRow(
+        label=label,
+        period_return=period_return,
+        cagr=_finite_or_none(cagr(series)) if annualized else None,
+        volatility=_finite_or_none(annualized_volatility(series, periods_per_year))
+        if annualized
+        else None,
+        sharpe=_finite_or_none(sharpe_ratio(series, periods_per_year=periods_per_year))
+        if annualized
+        else None,
+        max_drawdown=_finite_or_none(max_drawdown(series)),
+    )
+
+
+def _execution_comparison(
+    result: WebAnalysis,
+    initial_capital: float,
+    end: str,
+    fixed_cost_bps: int,
+    annualized: bool,
+    periods_per_year: int,
+    usd_to_base: pd.Series | None,
+) -> tuple[ExecutionComparison, pd.Series | None]:
+    comparison = ExecutionComparison(fixed_cost_bps=fixed_cost_bps)
+    orders = order_fractions(result.backtest)
+    # Fund subscriptions and redemptions retain the same fixed costs in both runs.
+    traded = [
+        symbol
+        for symbol in orders
+        if symbol not in FUND_NAMES and (orders[symbol] > 1e-12).any()
+    ]
+    try:
+        if traded:
+            start = (
+                (
+                    result.execution_dates.loc[
+                        orders[traded].gt(1e-12).any(axis=1)
+                    ].min()
+                    - pd.Timedelta(days=60)
+                )
+                .date()
+                .isoformat()
+            )
+            prices, notional = fetch_liquidity_history(traded, start, end)
+            replay = replay_with_impact(
+                result.backtest,
+                result.execution_dates,
+                orders[traded].where(orders[traded] > 1e-12, 0),
+                prices,
+                notional,
+                initial_capital,
+                usd_to_base,
+            )
+            net = replay.returns
+            comparison.impact_cost = replay.impact_cost
+            comparison.largest_order = replay.largest_order
+        else:
+            net = result.returns["strategy"]
+            comparison.impact_cost = 0.0
+        cumulative_impact = wealth_index(net) - 1.0
+        comparison.performance = _performance_row(
+            f"一律{fixed_cost_bps} bps＋推定インパクト",
+            net,
+            float(cumulative_impact.iloc[-1]),
+            annualized,
+            periods_per_year,
+        )
+        return comparison, cumulative_impact
+    except MissingLiquidity as exc:
+        comparison.unavailable_reason = f"{exc.symbol}の{exc.day}より前の価格・売買代金・為替データが不足しています。"
+    except (ValueError, OSError, RuntimeError) as exc:
+        logger.warning("Execution comparison unavailable: %s", exc)
+        comparison.unavailable_reason = "流動性データまたは指定した運用額では、期間全体のコストを推定できませんでした。"
+    return comparison, None
 
 
 @app.get("/api/config")
@@ -408,7 +519,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     ).isoformat()
     end_exclusive = (request.end_date + timedelta(days=1)).isoformat()
     try:
-        asset_prices, benchmark_prices, missing_fx, cross_market = (
+        asset_prices, benchmark_prices, missing_fx, cross_market, fx_history = (
             _load_analysis_prices(
                 request, tickers, benchmark_assets, start, end_exclusive
             )
@@ -453,19 +564,12 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         BENCHMARKS[key].label for key in benchmark_ids
     ]
     performance = [
-        PerformanceRow(
-            label=label,
-            period_return=float(cumulative[column].iloc[-1]),
-            cagr=_finite_or_none(cagr(series)) if show_annualized else None,
-            volatility=_finite_or_none(annualized_volatility(series, periods_per_year))
-            if show_annualized
-            else None,
-            sharpe=_finite_or_none(
-                sharpe_ratio(series, periods_per_year=periods_per_year)
-            )
-            if show_annualized
-            else None,
-            max_drawdown=_finite_or_none(max_drawdown(series)),
+        _performance_row(
+            label,
+            series,
+            float(cumulative[column].iloc[-1]),
+            show_annualized,
+            periods_per_year,
         )
         for label, (column, series) in zip(labels, returns.items())
     ]
@@ -486,6 +590,19 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         for key, row in zip(benchmark_ids, performance[1:])
     ]
     primary = comparisons[0]
+    execution = None
+    impact_cumulative = None
+    if request.impact_initial_capital is not None:
+        settings = DashboardSettings()
+        execution, impact_cumulative = _execution_comparison(
+            result,
+            request.impact_initial_capital,
+            end_exclusive,
+            round(settings.transaction_cost_rate * 10_000),
+            show_annualized,
+            periods_per_year,
+            fx_history if request.market == "mixed" else None,
+        )
     return AnalysisResponse(
         requested=request.model_copy(
             update={"tickers": tickers, "benchmarks": benchmark_ids}
@@ -511,12 +628,16 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         performance=performance,
         score=primary.score,
         benchmarks=comparisons,
+        execution=execution,
         cumulative_returns=[
             ReturnPoint(
                 date=point[0].date(),
                 strategy=point[1],
                 benchmark=point[2],
                 benchmarks=dict(zip(benchmark_ids, point[2:])),
+                impact=float(impact_cumulative.loc[point[0]])
+                if impact_cumulative is not None
+                else None,
             )
             for point in cumulative.itertuples(name=None)
         ],

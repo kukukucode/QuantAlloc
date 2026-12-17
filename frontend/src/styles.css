@@ -13,6 +13,7 @@
   --panel: #fff;
   --surface: #f7f9fd;
   --chart-strategy: var(--accent);
+  --chart-impact: #976019;
   --chart-benchmark: #087f83;
   --chart-amber: #a3580b;
   --chart-rose: #b53362;
@@ -358,6 +359,37 @@ select {
 }
 .analysis-notice p + p {
   margin-top: 6px;
+}
+.execution-settings {
+  margin-bottom: 12px;
+}
+.execution-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.execution-toggle input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+}
+.execution-summary {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  font-size: 0.82rem;
+}
+.execution-summary h3 {
+  margin: 0;
+}
+.execution-summary .assumptions {
+  margin: 10px 0;
+  padding-top: 7px;
 }
 .missing-quotes + p,
 .analysis-notice p + .missing-quotes {

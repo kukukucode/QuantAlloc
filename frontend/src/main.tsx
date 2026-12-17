@@ -14,6 +14,7 @@ import {
 import PortfolioScore from './PortfolioScore'
 import SymbolPicker from './SymbolPicker'
 import LoadingSkeleton from './LoadingSkeleton'
+import ExecutionSummary from './ExecutionSummary'
 import './styles.css'
 
 const ReturnChart = lazy(() => import('./ReturnChart'))
@@ -30,7 +31,11 @@ const metricColumns = [
   { key: 'max_drawdown', label: '最大ドローダウン' },
 ] as const
 
-type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers'> & { selected: SymbolMatch[] }
+type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers' | 'impact_initial_capital'> & {
+  selected: SymbolMatch[]
+  compareExecution: boolean
+  capitals: Record<string, string>
+}
 type AnalysisPage = 'portfolio' | 'stock'
 const pages = {
   portfolio: { title: 'ポートフォリオ分析', description: '日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。' },
@@ -54,11 +59,15 @@ function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['
 }
 
 function Result({ result, selected, page }: { result: AnalysisResponse; selected: SymbolMatch[]; page: AnalysisPage }) {
-  const { evaluation, performance, cumulative_returns: points, requested } = result
+  const { evaluation, performance, cumulative_returns: points, requested, execution } = result
   const stock = page === 'stock' ? selected[0] : undefined
   const strategyLabel = stock
     ? (stock.name === stock.symbol ? stock.symbol : `${stock.name} (${stock.symbol})`)
     : performance[0]?.label ?? requested.strategy
+  const baselineLabel = execution ? `${strategyLabel}（一律${execution.fixed_cost_bps} bps）` : strategyLabel
+  const scoreTitle = stock ? '個別銘柄の採点' : 'ポートフォリオ採点'
+  const rows = [...performance]
+  if (execution?.performance) rows.splice(1, 0, execution.performance)
   const entries = Object.entries(result.entry_dates).sort((left, right) => left[1].localeCompare(right[1]))
   const portfolioDates = new Map<string, string[]>()
   const names = new Map(selected.filter(({ symbol }) => symbol.startsWith('FUND:')).map(
@@ -118,7 +127,10 @@ function Result({ result, selected, page }: { result: AnalysisResponse; selected
           <p className="muted">新しい銘柄は最初の価格を確認した後、次の評価日に組み入れます。</p>
         </div>
       )}
-      <PortfolioScore result={result} title={stock ? '個別銘柄の採点' : 'ポートフォリオ採点'} />
+      <PortfolioScore result={result} title={execution ? `${scoreTitle}（一律${execution.fixed_cost_bps} bps）` : scoreTitle} />
+      {execution && requested.impact_initial_capital != null && (
+        <ExecutionSummary comparison={execution} currency={result.currency} capital={requested.impact_initial_capital} />
+      )}
       <div className="table-scroll" tabIndex={0} aria-label="成績の比較表">
         <table>
           <thead>
@@ -132,9 +144,9 @@ function Result({ result, selected, page }: { result: AnalysisResponse; selected
             </tr>
           </thead>
           <tbody>
-            {performance.map((row, i) => (
+            {rows.map((row, i) => (
               <tr key={row.label}>
-                <th scope="row">{i === 0 ? strategyLabel : row.label}</th>
+                <th scope="row">{i === 0 ? baselineLabel : row.label}</th>
                 {metricColumns.map(({ key }) => (
                   <td key={key}>{formatMetric(row, key)}</td>
                 ))}
@@ -147,8 +159,9 @@ function Result({ result, selected, page }: { result: AnalysisResponse; selected
       <Suspense fallback={<LoadingSkeleton area="chart" />}>
         <ReturnChart
           points={points}
-          strategyLabel={strategyLabel}
+          strategyLabel={baselineLabel}
           benchmarks={result.benchmarks}
+          impactLabel={execution?.performance?.label}
         />
       </Suspense>
       <p className="muted">
@@ -171,6 +184,8 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
       strategy: singleStock ? 'equal_weight' : strategy,
       selected: singleStock ? [] : tickers.map((symbol) => ({ symbol, name: symbol })),
       benchmarks: null,
+      compareExecution: false,
+      capitals: {},
     }
   })
   const [error, setError] = useState('')
@@ -178,6 +193,7 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
   const [result, setResult] = useState<AnalysisResponse | null>(null)
   const marketId = marketForSelection(form.selected)
   const market = config.markets[marketId]
+  const capital = form.capitals[market.currency] ?? (market.currency === 'JPY' ? '10000000' : '100000')
   const benchmarks = form.benchmarks ?? [config.default_benchmarks[marketId]]
 
   function updateForm(changes: Partial<AnalysisForm>) {
@@ -209,7 +225,10 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
 
     setBusy(true)
     try {
-      setResult(await analyze({ start_date, end_date, strategy, market: marketId, tickers, benchmarks }))
+      const request = { start_date, end_date, strategy, market: marketId, tickers, benchmarks }
+      setResult(await analyze(
+        form.compareExecution ? { ...request, impact_initial_capital: Number(capital) } : request,
+      ))
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -281,6 +300,34 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
             onInput={(event) => updateForm({ end_date: event.currentTarget.value })}
           />
           <p className="field-note">日次リターンの評価は両端を含みます。{!singleStock && '学習が必要な戦略は開始日より前の株価も取得します。'}</p>
+          {!singleStock && (
+            <div className="execution-settings">
+              <label className="execution-toggle">
+                <input
+                  type="checkbox"
+                  checked={form.compareExecution}
+                  onChange={(event) => updateForm({ compareExecution: event.currentTarget.checked })}
+                />
+                推定インパクトと比較
+              </label>
+              {form.compareExecution && (
+                <>
+                  <label htmlFor={`${page}-capital`}>初期運用額（{market.currency}）</label>
+                  <input
+                    id={`${page}-capital`}
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    required
+                    value={capital}
+                    onInput={(event) => updateForm({
+                      capitals: { ...form.capitals, [market.currency]: event.currentTarget.value },
+                    })}
+                  />
+                </>
+              )}
+            </div>
+          )}
           <button className="primary" type="submit">
             分析を実行
           </button>

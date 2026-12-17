@@ -6,7 +6,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from src.backtest import walk_forward_backtest
+from src.backtest import BacktestResult, walk_forward_backtest
 from src.dashboard_settings import DashboardSettings
 
 
@@ -21,6 +21,8 @@ class WebAnalysis:
     entry_dates: dict[str, pd.Timestamp]
     unavailable: list[str]
     missing_quotes: dict[date, list[str]]
+    backtest: BacktestResult
+    execution_dates: pd.Series
 
 
 def run_web_analysis(
@@ -119,4 +121,15 @@ def run_web_analysis(
         day.date(): list(dict.fromkeys(row.index[row]))
         for day, row in skipped.iterrows()
     }
-    return WebAnalysis(returns, strategy, entry_dates, unavailable, missing_quotes)
+    execution_dates = (
+        valuation_dates.to_series().shift().reindex(result.target_weights.index)
+    )
+    return WebAnalysis(
+        returns,
+        strategy,
+        entry_dates,
+        unavailable,
+        missing_quotes,
+        result,
+        execution_dates,
+    )

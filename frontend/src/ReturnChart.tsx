@@ -25,6 +25,7 @@ type ReturnChartProps = {
   points: AnalysisResponse['cumulative_returns']
   strategyLabel: string
   benchmarks: AnalysisResponse['benchmarks']
+  impactLabel?: string
 }
 
 const benchmarkStyles: Record<BenchmarkId, { color: string; dash: number[] }> = {
@@ -35,7 +36,7 @@ const benchmarkStyles: Record<BenchmarkId, { color: string; dash: number[] }> = 
   mixed: { color: '--chart-slate', dash: [12, 3, 3, 3] },
 }
 
-export default function ReturnChart({ points, strategyLabel, benchmarks }: ReturnChartProps) {
+export default function ReturnChart({ points, strategyLabel, benchmarks, impactLabel }: ReturnChartProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -43,6 +44,7 @@ export default function ReturnChart({ points, strategyLabel, benchmarks }: Retur
 
     const theme = getComputedStyle(canvas.current)
     const strategyColor = theme.getPropertyValue('--chart-strategy').trim()
+    const impactColor = theme.getPropertyValue('--chart-impact').trim()
     const muted = theme.getPropertyValue('--muted').trim()
     const grid = theme.getPropertyValue('--line').trim()
     const chart = new Chart(canvas.current, {
@@ -56,6 +58,13 @@ export default function ReturnChart({ points, strategyLabel, benchmarks }: Retur
             borderColor: strategyColor,
             backgroundColor: strategyColor,
           },
+          ...(impactLabel ? [{
+            label: impactLabel,
+            data: points.map(({ impact }) => impact == null ? null : impact * 100),
+            borderColor: impactColor,
+            backgroundColor: impactColor,
+            borderDash: [8, 4],
+          }] : []),
           ...benchmarks.map(({ id, label }) => {
             const style = benchmarkStyles[id]
             const color = theme.getPropertyValue(style.color).trim()
@@ -99,14 +108,14 @@ export default function ReturnChart({ points, strategyLabel, benchmarks }: Retur
     })
 
     return () => chart.destroy()
-  }, [points, strategyLabel, benchmarks])
+  }, [points, strategyLabel, benchmarks, impactLabel])
 
   return (
     <div className="chart">
       <canvas
         ref={canvas}
         role="img"
-        aria-label={`${strategyLabel} と ${benchmarks.map(({ label }) => label).join('、')} の累積リターン`}
+        aria-label={`${[strategyLabel, ...(impactLabel ? [impactLabel] : []), ...benchmarks.map(({ label }) => label)].join('、')} の累積リターン`}
       />
     </div>
   )
