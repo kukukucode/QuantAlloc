@@ -13,6 +13,7 @@
   --panel: #fff;
   --surface: #f7f9fd;
   --chart-strategy: var(--accent);
+  --chart-impact: #976019;
   --chart-benchmark: #087f83;
   --chart-amber: #a3580b;
   --chart-rose: #b53362;
@@ -359,6 +360,37 @@ select {
 .analysis-notice p + p {
   margin-top: 6px;
 }
+.execution-settings {
+  margin-bottom: 12px;
+}
+.execution-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.execution-toggle input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+}
+.execution-summary {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  font-size: 0.82rem;
+}
+.execution-summary h3 {
+  margin: 0;
+}
+.execution-summary .assumptions {
+  margin: 10px 0;
+  padding-top: 7px;
+}
 .missing-quotes + p,
 .analysis-notice p + .missing-quotes {
   margin-top: 6px;
@@ -385,6 +417,74 @@ select {
 .allocation-history ul {
   margin: 0;
   padding-left: 1.25em;
+}
+.allocation-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.allocation-card h3 {
+  margin: 0;
+}
+.allocation-card .muted {
+  margin: 4px 0 14px;
+}
+.allocation-content {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+.allocation-donut {
+  display: grid;
+  place-items: center;
+  width: clamp(112px, 16vw, 156px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.allocation-donut > span {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: 70%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.allocation-donut strong {
+  font-size: 1.35rem;
+  color: var(--text);
+}
+.allocation-legend {
+  margin: 0;
+  padding: 0;
+  font-size: 0.8rem;
+}
+.allocation-legend > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+}
+.allocation-legend dt {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.allocation-legend dd {
+  margin: 0;
+  white-space: nowrap;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.allocation-swatch {
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 .score-card {
   padding: 16px;
@@ -512,6 +612,64 @@ tbody td {
 tbody tr:first-child th {
   color: var(--accent);
 }
+.chart-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 26px 0 8px;
+}
+.chart-heading h3 {
+  margin: 0;
+}
+.chart-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.chart-toggle button {
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.chart-toggle button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+.asset-summary .muted {
+  margin: 0 0 8px;
+}
+.asset-summary dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.asset-summary dl > div {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.asset-summary dt {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.asset-summary dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .chart {
   position: relative;
   height: clamp(240px, 32vw, 340px);
@@ -600,4 +758,9 @@ tbody tr:first-child th {
     grid-row: 2;
   }
   .analysis-nav a { flex: 1; }
+  .allocation-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .allocation-donut { justify-self: center; }
 }

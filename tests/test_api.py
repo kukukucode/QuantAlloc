@@ -119,6 +119,10 @@ def test_equal_weight_adds_new_listing_after_its_first_close(monkeypatch):
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["evaluation"]["observations"] == 4
+    assert result["initial_valuation_date"] == "2024-09-02"
+    assert result["ending_weights"] == pytest.approx(
+        {ticker: (1.1 if ticker == new_ticker else 1.0) / 10.1 for ticker in TICKERS}
+    )
     assert [result["entry_dates"][ticker] for ticker in TICKERS[:-1]] == [
         "2024-09-03"
     ] * 9
@@ -211,6 +215,57 @@ def test_single_stock_analysis_matches_buy_and_hold_across_rebalances(monkeypatc
     )
     assert result["benchmark_label"] == "S&P 500"
     assert result["score"] is not None
+
+
+def test_impact_comparison_uses_the_same_evaluation_and_preserves_baseline(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=155)
+    prices = pd.DataFrame(
+        {
+            "AAPL": [100.0 + i + i % 2 for i in range(len(dates))],
+            "MSFT": [100.0 + i / 3 for i in range(len(dates))],
+            "VOO": [100.0 + i / 4 for i in range(len(dates))],
+        },
+        index=dates,
+    )
+    monkeypatch.setattr(
+        api, "fetch_prices", lambda tickers, *args, **kwargs: prices[tickers]
+    )
+    payload = {
+        "market": "us",
+        "tickers": ["AAPL", "MSFT"],
+        "benchmarks": ["sp500"],
+        "strategy": "equal_weight",
+        "start_date": dates[1].date().isoformat(),
+        "end_date": dates[-1].date().isoformat(),
+    }
+    baseline = call_api("POST", "/api/analysis", json=payload).json()
+    args = payload | {"impact_initial_capital": 100_000}
+    volume = pd.DataFrame(10_000_000.0, index=dates, columns=prices.columns)
+    monkeypatch.setattr(
+        api,
+        "fetch_liquidity_history",
+        lambda tickers, *a: (prices[tickers], volume[tickers]),
+    )
+    response = call_api("POST", "/api/analysis", json=args)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["evaluation"] == baseline["evaluation"]
+    assert result["performance"] == baseline["performance"]
+    assert result["score"] == baseline["score"]
+    impact = result["execution"]
+    assert impact["fixed_cost_bps"] == 10
+    assert impact["impact_cost"] > 0
+    assert (
+        impact["performance"]["period_return"]
+        < baseline["performance"][0]["period_return"]
+    )
+    assert all(point["impact"] is not None for point in result["cumulative_returns"])
+
+    volume.loc[:, "AAPL"] = float("nan")
+    result = call_api("POST", "/api/analysis", json=args).json()
+    assert result["performance"] == baseline["performance"]
+    assert result["execution"]["performance"] is None
+    assert "AAPL" in result["execution"]["unavailable_reason"]
 
 
 def test_api_does_not_count_returns_from_before_a_price_gap(monkeypatch):

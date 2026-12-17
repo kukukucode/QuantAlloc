@@ -15,6 +15,7 @@ export type AnalysisRequest = {
   market: MarketId
   tickers: string[]
   benchmarks: BenchmarkId[] | null
+  impact_initial_capital?: number | null
 }
 
 export type AnalysisConfig = {
@@ -45,6 +46,22 @@ export type PerformanceRow = {
   max_drawdown: number | null
 }
 
+export type ExecutionComparison = {
+  fixed_cost_bps: number
+  coefficient: number
+  window: number
+  performance: PerformanceRow | null
+  impact_cost: number | null
+  largest_order: {
+    symbol: string
+    date: string
+    notional: number
+    average_daily_notional: number
+    participation: number
+  } | null
+  unavailable_reason: string | null
+}
+
 export type ScoreMetric = 'cagr' | 'volatility' | 'sharpe' | 'max_drawdown'
 
 export type PortfolioScore = {
@@ -59,6 +76,8 @@ export type AnalysisResponse = {
   benchmark_ticker: string
   currency: string
   evaluation: { start_date: string; end_date: string; observations: number }
+  initial_valuation_date: string
+  ending_weights: Record<string, number>
   annualized_metrics_available: boolean
   minimum_annualized_observations: number
   entry_dates: Record<string, string>
@@ -68,7 +87,8 @@ export type AnalysisResponse = {
   performance: PerformanceRow[]
   score: PortfolioScore | null
   benchmarks: { id: BenchmarkId; label: string; score: PortfolioScore | null }[]
-  cumulative_returns: { date: string; strategy: number; benchmarks: Partial<Record<BenchmarkId, number>> }[]
+  cumulative_returns: { date: string; strategy: number; benchmarks: Partial<Record<BenchmarkId, number>>; impact?: number | null }[]
+  execution?: ExecutionComparison | null
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {

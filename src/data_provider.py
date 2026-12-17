@@ -4,6 +4,16 @@ import pandas as pd
 import yfinance as yf
 
 
+def _price_field(raw: pd.DataFrame, field: str, tickers: list[str]) -> pd.DataFrame:
+    values = raw[field]
+    if isinstance(values, pd.Series):
+        values = values.to_frame(name=tickers[0])
+    values = values.copy()
+    values.index = pd.to_datetime(values.index)
+    values = values[~values.index.duplicated(keep="last")].sort_index()
+    return values.apply(pd.to_numeric, errors="coerce")
+
+
 def fetch_prices(
     tickers: list[str],
     start: str,
@@ -53,14 +63,9 @@ def fetch_prices(
         raise ValueError("no price data was returned")
 
     try:
-        close = raw_data["Close"]
+        prices = _price_field(raw_data, "Close", normalized_tickers)
     except KeyError as exc:
         raise ValueError("downloaded data does not contain closing prices") from exc
-
-    if isinstance(close, pd.Series):
-        prices = close.to_frame(name=normalized_tickers[0])
-    else:
-        prices = close.copy()
 
     missing_tickers = [
         ticker for ticker in normalized_tickers if ticker not in prices.columns
@@ -70,9 +75,6 @@ def fetch_prices(
         raise ValueError(f"no closing prices were returned for: {missing}")
 
     prices = prices.reindex(columns=normalized_tickers)
-    prices.index = pd.to_datetime(prices.index)
-    prices = prices[~prices.index.duplicated(keep="last")].sort_index()
-    prices = prices.apply(pd.to_numeric, errors="coerce")
     prices.index.name = "Date"
     if not fill_missing:
         return prices
@@ -83,3 +85,20 @@ def fetch_prices(
         raise ValueError("no complete price observations were returned")
 
     return prices
+
+
+def fetch_liquidity_history(
+    tickers: list[str], start: str, end: str
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return adjusted closes and close-times-volume in each local currency."""
+    raw = yf.download(
+        tickers, start=start, end=end, auto_adjust=False, progress=False, threads=False
+    )
+    try:
+        adjusted = _price_field(raw, "Adj Close", tickers)
+        notional = _price_field(raw, "Close", tickers) * _price_field(
+            raw, "Volume", tickers
+        )
+    except KeyError as exc:
+        raise ValueError("liquidity history is unavailable") from exc
+    return adjusted.reindex(columns=tickers), notional.reindex(columns=tickers)

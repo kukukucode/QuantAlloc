@@ -64,6 +64,7 @@ class BacktestResult:
     turnover: pd.Series
     transaction_costs: pd.Series
     periods: pd.DataFrame
+    ending_weights: pd.Series | None = None
 
     @property
     def returns(self) -> pd.Series:
@@ -424,4 +425,5 @@ def walk_forward_backtest(
         turnover=turnover_history,
         transaction_costs=transaction_cost_history,
         periods=periods,
+        ending_weights=previous_ending_weights,
     )
