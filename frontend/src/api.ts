@@ -76,6 +76,8 @@ export type AnalysisResponse = {
   benchmark_ticker: string
   currency: string
   evaluation: { start_date: string; end_date: string; observations: number }
+  initial_valuation_date: string
+  ending_weights: Record<string, number>
   annualized_metrics_available: boolean
   minimum_annualized_observations: number
   entry_dates: Record<string, string>

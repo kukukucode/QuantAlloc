@@ -190,6 +190,8 @@ class AnalysisResponse(BaseModel):
     benchmark_ticker: str
     currency: str
     evaluation: EvaluationWindow
+    initial_valuation_date: date
+    ending_weights: dict[str, FiniteFloat]
     annualized_metrics_available: bool
     minimum_annualized_observations: int
     entry_dates: dict[str, date]
@@ -603,6 +605,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
             periods_per_year,
             fx_history if request.market == "mixed" else None,
         )
+    ending_weights = result.backtest.ending_weights
     return AnalysisResponse(
         requested=request.model_copy(
             update={"tickers": tickers, "benchmarks": benchmark_ids}
@@ -615,6 +618,12 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
             start_date=returns.index[0].date(),
             end_date=returns.index[-1].date(),
             observations=len(returns),
+        ),
+        initial_valuation_date=result.execution_dates.iloc[0].date(),
+        ending_weights=(
+            {symbol: float(weight) for symbol, weight in ending_weights.items()}
+            if ending_weights is not None
+            else {}
         ),
         annualized_metrics_available=show_annualized,
         minimum_annualized_observations=MIN_ANNUALIZED_OBSERVATIONS,

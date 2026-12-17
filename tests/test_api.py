@@ -119,6 +119,10 @@ def test_equal_weight_adds_new_listing_after_its_first_close(monkeypatch):
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["evaluation"]["observations"] == 4
+    assert result["initial_valuation_date"] == "2024-09-02"
+    assert result["ending_weights"] == pytest.approx(
+        {ticker: (1.1 if ticker == new_ticker else 1.0) / 10.1 for ticker in TICKERS}
+    )
     assert [result["entry_dates"][ticker] for ticker in TICKERS[:-1]] == [
         "2024-09-03"
     ] * 9
