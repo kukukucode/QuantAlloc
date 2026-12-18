@@ -16,6 +16,8 @@ import SymbolPicker from './SymbolPicker'
 import LoadingSkeleton from './LoadingSkeleton'
 import ExecutionSummary from './ExecutionSummary'
 import AllocationChart from './AllocationChart'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/noto-sans-jp'
 import './styles.css'
 
 const ReturnChart = lazy(() => import('./ReturnChart'))
