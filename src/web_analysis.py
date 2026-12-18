@@ -23,6 +23,7 @@ class WebAnalysis:
     missing_quotes: dict[date, list[str]]
     backtest: BacktestResult
     execution_dates: pd.Series
+    asset_returns: pd.DataFrame
 
 
 def run_web_analysis(
@@ -132,4 +133,5 @@ def run_web_analysis(
         missing_quotes,
         result,
         execution_dates,
+        asset_returns.loc[evaluated, backtest_inputs.columns],
     )

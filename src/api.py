@@ -38,6 +38,12 @@ from src.sample_config import (
     START_DATE,
     TICKERS,
 )
+from src.scenarios import (
+    REFERENCE_MINIMUM,
+    adjust_period,
+    block_paths,
+    scenario_quantiles,
+)
 from src.symbol_search import (
     JP_TICKER,
     US_TICKER,
@@ -117,6 +123,19 @@ class DateRange(BaseModel):
     end_date: date
 
 
+class ScenarioAdjustment(DateRange):
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str = Field(min_length=1, max_length=20)
+
+
+class ScenarioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    months: Literal[3, 6, 12] = 12
+    adjustment: ScenarioAdjustment | None = None
+
+
 class AnalysisRequest(DateRange):
     model_config = ConfigDict(extra="forbid")
 
@@ -129,6 +148,7 @@ class AnalysisRequest(DateRange):
         default=None, min_length=1, max_length=len(BENCHMARKS)
     )
     impact_initial_capital: FiniteFloat | None = Field(default=None, gt=0)
+    scenario: ScenarioRequest | None = None
 
 
 class AnalysisConfig(BaseModel):
@@ -183,6 +203,21 @@ class ExecutionComparison(BaseModel):
     unavailable_reason: str | None = None
 
 
+class ScenarioPoint(BaseModel):
+    month: int
+    pessimistic: FiniteFloat
+    typical: FiniteFloat
+    optimistic: FiniteFloat
+
+
+class ScenarioComparison(BaseModel):
+    sample: EvaluationWindow | None = None
+    baseline: list[ScenarioPoint] = Field(default_factory=list)
+    adjusted: list[ScenarioPoint] | None = None
+    unavailable_reason: str | None = None
+    adjustment_unavailable_reason: str | None = None
+
+
 class AnalysisResponse(BaseModel):
     requested: AnalysisRequest
     applied_strategy: str
@@ -203,11 +238,82 @@ class AnalysisResponse(BaseModel):
     benchmarks: list[BenchmarkComparison]
     cumulative_returns: list[ReturnPoint]
     execution: ExecutionComparison | None = None
+    scenario: ScenarioComparison | None = None
 
 
 class InstrumentSearchResult(BaseModel):
     matches: dict[InstrumentKind, list[SymbolMatch]]
     unavailable_markets: list[SearchMarket]
+
+
+def _scenario_comparison(
+    result: WebAnalysis,
+    request: ScenarioRequest,
+    benchmark: BenchmarkId,
+    periods_per_year: int,
+) -> ScenarioComparison:
+    weights = result.backtest.ending_weights
+    if weights is None:
+        return ScenarioComparison(
+            unavailable_reason="試算に必要な期末配分がありません。"
+        )
+    weights = weights[weights > 0]
+    complete = result.asset_returns.loc[:, weights.index].dropna()
+    if len(complete) < MIN_ANNUALIZED_OBSERVATIONS:
+        return ScenarioComparison(
+            unavailable_reason=f"将来シナリオには全保有銘柄の共通履歴が{MIN_ANNUALIZED_OBSERVATIONS}評価日以上必要です。"
+        )
+    benchmarks = result.returns.loc[complete.index, benchmark]
+    if (complete <= -1).any().any() or (benchmarks <= -1).any():
+        return ScenarioComparison(
+            unavailable_reason="将来シナリオを計算できる価格履歴がありません。"
+        )
+
+    log_returns = np.log1p(complete)
+    horizon = max(request.months, round(periods_per_year * request.months / 12))
+    paths = block_paths(len(log_returns), horizon)
+
+    def summarize(history: pd.DataFrame) -> list[ScenarioPoint]:
+        return [
+            ScenarioPoint(month=month, pessimistic=low, typical=median, optimistic=high)
+            for month, (low, median, high) in enumerate(
+                scenario_quantiles(history, weights, paths, request.months)
+            )
+        ]
+
+    try:
+        baseline = summarize(log_returns)
+    except ValueError:
+        return ScenarioComparison(
+            unavailable_reason="この価格履歴から有限の資産額を試算できません。"
+        )
+    comparison = ScenarioComparison(
+        sample=EvaluationWindow(
+            start_date=complete.index[0].date(),
+            end_date=complete.index[-1].date(),
+            observations=len(complete),
+        ),
+        baseline=baseline,
+    )
+    if request.adjustment is not None:
+        step = request.adjustment
+        adjusted = adjust_period(
+            log_returns,
+            np.log1p(benchmarks),
+            step.ticker,
+            pd.Timestamp(step.start_date),
+            pd.Timestamp(step.end_date),
+        )
+        if adjusted is not None:
+            try:
+                comparison.adjusted = summarize(adjusted)
+            except ValueError:
+                comparison.adjustment_unavailable_reason = (
+                    "調整後の資産額を試算できません。"
+                )
+        else:
+            comparison.adjustment_unavailable_reason = f"調整には対象銘柄の期末保有、期間内の評価日、期間外の{REFERENCE_MINIMUM}評価日以上が必要です。"
+    return comparison
 
 
 def _is_yen_asset(symbol: str) -> bool:
@@ -511,6 +617,18 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
 
     market = MARKETS[request.market]
     tickers = _normalize_tickers(request, market)
+    scenario_request = request.scenario
+    if scenario_request is not None and scenario_request.adjustment is not None:
+        adjustment = scenario_request.adjustment
+        if adjustment.ticker not in tickers or not (
+            request.start_date
+            <= adjustment.start_date
+            <= adjustment.end_date
+            <= request.end_date
+        ):
+            raise HTTPException(
+                422, "例外期間は分析対象の銘柄と評価期間内の日付を指定してください。"
+            )
     benchmark_ids = request.benchmarks or [DEFAULT_BENCHMARKS[request.market]]
     if len(set(benchmark_ids)) != len(benchmark_ids):
         raise HTTPException(422, "同じベンチマークを重複して選択できません。")
@@ -638,6 +756,11 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         score=primary.score,
         benchmarks=comparisons,
         execution=execution,
+        scenario=(
+            _scenario_comparison(result, scenario_request, primary.id, periods_per_year)
+            if scenario_request is not None
+            else None
+        ),
         cumulative_returns=[
             ReturnPoint(
                 date=point[0].date(),

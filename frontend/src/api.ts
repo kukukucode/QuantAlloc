@@ -3,6 +3,9 @@ export type InstrumentKind = 'jp' | 'us' | 'fund'
 export type BenchmarkId = 'topix' | 'sp500' | 'nikkei225' | 'all_country' | 'mixed'
 
 export type SymbolMatch = { symbol: string; name: string }
+export type ScenarioAdjustment = { ticker: string; start_date: string; end_date: string }
+export type ScenarioPoint = { month: number; pessimistic: number; typical: number; optimistic: number }
+type Evaluation = { start_date: string; end_date: string; observations: number }
 export type InstrumentSearchResult = {
   matches: Record<InstrumentKind, SymbolMatch[]>
   unavailable_markets: ('jp' | 'us')[]
@@ -16,6 +19,7 @@ export type AnalysisRequest = {
   tickers: string[]
   benchmarks: BenchmarkId[] | null
   impact_initial_capital?: number | null
+  scenario?: { months: 3 | 6 | 12; adjustment: ScenarioAdjustment | null }
 }
 
 export type AnalysisConfig = {
@@ -75,7 +79,7 @@ export type AnalysisResponse = {
   benchmark_label: string
   benchmark_ticker: string
   currency: string
-  evaluation: { start_date: string; end_date: string; observations: number }
+  evaluation: Evaluation
   initial_valuation_date: string
   ending_weights: Record<string, number>
   annualized_metrics_available: boolean
@@ -89,6 +93,13 @@ export type AnalysisResponse = {
   benchmarks: { id: BenchmarkId; label: string; score: PortfolioScore | null }[]
   cumulative_returns: { date: string; strategy: number; benchmarks: Partial<Record<BenchmarkId, number>>; impact?: number | null }[]
   execution?: ExecutionComparison | null
+  scenario?: {
+    sample: Evaluation | null
+    baseline: ScenarioPoint[]
+    adjusted: ScenarioPoint[] | null
+    unavailable_reason: string | null
+    adjustment_unavailable_reason: string | null
+  } | null
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
