@@ -97,6 +97,7 @@ export default function ReturnChart({ points, strategyLabel, benchmarks, impactL
       },
       options: {
         animation: false,
+        font: { family: theme.fontFamily },
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         elements: { line: { borderWidth: 2 }, point: { radius: labels.length === 1 ? 4 : 0, hoverRadius: 4 } },
