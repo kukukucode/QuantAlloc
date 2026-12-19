@@ -10,6 +10,7 @@ from scipy.optimize import minimize
 from src.black_litterman import black_litterman_posterior
 from src.portfolio import validate_weights
 from src.risk import portfolio_volatility, validate_covariance
+from src.validation import validate_periods_per_year
 
 
 def expected_returns(
@@ -19,13 +20,7 @@ def expected_returns(
     """Annualize historical arithmetic mean returns."""
     if not isinstance(asset_returns, pd.DataFrame) or asset_returns.empty:
         raise ValueError("asset_returns must be a non-empty DataFrame")
-    if isinstance(periods_per_year, bool) or not isinstance(
-        periods_per_year,
-        int,
-    ):
-        raise ValueError("periods_per_year must be a positive integer")
-    if periods_per_year <= 0:
-        raise ValueError("periods_per_year must be a positive integer")
+    validate_periods_per_year(periods_per_year)
 
     try:
         validated = asset_returns.apply(pd.to_numeric, errors="raise").astype(float)
