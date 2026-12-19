@@ -3,6 +3,7 @@
 import asyncio
 
 import httpx
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -149,6 +150,70 @@ def test_equal_weight_adds_new_listing_after_its_first_close(monkeypatch):
     )
     assert fallback.status_code == 200
     assert fallback.json()["applied_strategy"] == "equal_weight"
+
+
+def test_scenario_adjusts_only_the_projection(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=210)
+    assets = pd.DataFrame({"7203.T": 0.002, "6758.T": 0.001}, index=dates)
+    assets.loc[dates[25:100], "7203.T"] = 0.025
+    prices = (1 + assets).cumprod() * 100
+    benchmark = pd.DataFrame(
+        {BENCHMARK_TICKER: 100 * 1.001 ** np.arange(len(dates))}, index=dates
+    )
+
+    def fetch(tickers, *args, **kwargs):
+        return benchmark if tickers == [BENCHMARK_TICKER] else prices
+
+    monkeypatch.setattr(api, "fetch_prices", fetch)
+    params = {
+        "strategy": "equal_weight",
+        "tickers": ["7203.T", "6758.T"],
+        "start_date": str(dates[1].date()),
+        "end_date": str(dates[-1].date()),
+    }
+    baseline = call_api("POST", "/api/analysis", json=params).json()
+    adjustment = {
+        "ticker": "7203.T",
+        "start_date": str(dates[25].date()),
+        "end_date": str(dates[99].date()),
+    }
+    answer = call_api(
+        "POST",
+        "/api/analysis",
+        json=params | {"scenario": {"months": 3, "adjustment": adjustment}},
+    )
+    assert answer.status_code == 200, answer.text
+    payload = answer.json()
+    assert payload["performance"] == baseline["performance"]
+    assert payload["cumulative_returns"] == baseline["cumulative_returns"]
+    scenario = payload["scenario"]
+    assert scenario["baseline"][0] == {
+        "month": 0,
+        "pessimistic": 0,
+        "typical": 0,
+        "optimistic": 0,
+    }
+    assert [point["month"] for point in scenario["adjusted"]] == [0, 1, 2, 3]
+    end = scenario["baseline"][-1]
+    assert end["pessimistic"] <= end["typical"] <= end["optimistic"]
+    assert scenario["adjusted"][-1]["typical"] < end["typical"]
+    missing_reference = call_api(
+        "POST",
+        "/api/analysis",
+        json=params
+        | {
+            "scenario": {
+                "adjustment": {
+                    "ticker": "7203.T",
+                    "start_date": params["start_date"],
+                    "end_date": params["end_date"],
+                }
+            }
+        },
+    ).json()["scenario"]
+    assert missing_reference["baseline"]
+    assert missing_reference["adjusted"] is None
+    assert missing_reference["adjustment_unavailable_reason"]
 
 
 def test_api_can_show_one_return_before_a_later_listing(monkeypatch):

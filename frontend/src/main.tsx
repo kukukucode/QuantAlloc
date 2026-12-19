@@ -9,6 +9,7 @@ import {
   type BenchmarkId,
   type MarketId,
   type PerformanceRow,
+  type ScenarioAdjustment,
   type SymbolMatch,
 } from './api'
 import PortfolioScore from './PortfolioScore'
@@ -16,6 +17,7 @@ import SymbolPicker from './SymbolPicker'
 import LoadingSkeleton from './LoadingSkeleton'
 import ExecutionSummary from './ExecutionSummary'
 import AllocationChart from './AllocationChart'
+import PortfolioScenarios from './PortfolioScenarios'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/noto-sans-jp'
 import './styles.css'
@@ -34,10 +36,12 @@ const metricColumns = [
   { key: 'max_drawdown', label: '最大ドローダウン' },
 ] as const
 
-type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers' | 'impact_initial_capital'> & {
+type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers' | 'impact_initial_capital' | 'scenario'> & {
   selected: SymbolMatch[]
   compareExecution: boolean
   capitals: Record<string, string>
+  scenarioMonths: 0 | 3 | 6 | 12
+  scenarioAdjustment: ScenarioAdjustment | null
 }
 type AnalysisPage = 'portfolio' | 'stock'
 const pages = {
@@ -211,6 +215,9 @@ function Result({ result, selected, page, capital }: {
         {requested.benchmarks?.includes('mixed') && '日米50/50はTOPIXとS&P 500の連動ETFを63評価日ごとに均等配分します。'}
         {(requested.benchmarks?.includes('all_country') || requested.tickers.some((symbol) => symbol.startsWith('FUND:'))) && '投資信託は分配金再投資ベースの基準価額で評価します。'}
       </p>
+      {result.scenario && capital !== undefined && (
+        <PortfolioScenarios result={result} startingValue={capital * (1 + periodReturn)} />
+      )}
     </>
   )
 }
@@ -227,6 +234,8 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
       benchmarks: null,
       compareExecution: false,
       capitals: {},
+      scenarioMonths: 0,
+      scenarioAdjustment: null,
     }
   })
   const [error, setError] = useState('')
@@ -236,6 +245,9 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
   const market = config.markets[marketId]
   const capital = form.capitals[market.currency] ?? (market.currency === 'JPY' ? '10000000' : '100000')
   const benchmarks = form.benchmarks ?? [config.default_benchmarks[marketId]]
+  const adjustment = form.scenarioAdjustment &&
+    form.selected.some(({ symbol }) => symbol === form.scenarioAdjustment?.ticker)
+    ? form.scenarioAdjustment : null
 
   function updateForm(changes: Partial<AnalysisForm>) {
     setForm((current) => ({ ...current, ...changes }))
@@ -270,10 +282,10 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
 
     setBusy(true)
     try {
-      const request = { start_date, end_date, strategy, market: marketId, tickers, benchmarks }
-      setResult(await analyze(
-        form.compareExecution ? { ...request, impact_initial_capital: Number(capital) } : request,
-      ))
+      const request: AnalysisRequest = { start_date, end_date, strategy, market: marketId, tickers, benchmarks }
+      if (form.compareExecution) request.impact_initial_capital = Number(capital)
+      if (form.scenarioMonths) request.scenario = { months: form.scenarioMonths, adjustment }
+      setResult(await analyze(request))
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -369,6 +381,49 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
                   推定インパクトと比較
                 </label>
               </div>
+              <label htmlFor="scenario-months">将来シナリオ</label>
+              <select
+                id="scenario-months"
+                value={form.scenarioMonths}
+                onChange={(event) => updateForm({ scenarioMonths: Number(event.currentTarget.value) as AnalysisForm['scenarioMonths'] })}
+              >
+                <option value={0}>表示しない</option>
+                <option value={3}>3か月</option>
+                <option value={6}>6か月</option>
+                <option value={12}>12か月</option>
+              </select>
+              {form.scenarioMonths > 0 && (
+                <>
+                  <label htmlFor="scenario-ticker">例外期間を調整する銘柄</label>
+                  <select
+                    id="scenario-ticker"
+                    value={adjustment?.ticker ?? ''}
+                    onChange={(event) => {
+                      const ticker = event.currentTarget.value
+                      updateForm({ scenarioAdjustment: ticker
+                        ? { ticker, start_date: adjustment?.start_date ?? '', end_date: adjustment?.end_date ?? '' }
+                        : null })
+                    }}
+                  >
+                    <option value="">調整しない</option>
+                    {form.selected.map(({ symbol, name }) => (
+                      <option key={symbol} value={symbol}>{name === symbol ? symbol : `${name} (${symbol})`}</option>
+                    ))}
+                  </select>
+                  {adjustment && (
+                    <>
+                      <label htmlFor="scenario-start">例外期間の開始日</label>
+                      <input id="scenario-start" type="date" required value={adjustment.start_date}
+                        min={form.start_date} max={adjustment.end_date || form.end_date}
+                        onInput={(event) => updateForm({ scenarioAdjustment: { ...adjustment, start_date: event.currentTarget.value } })} />
+                      <label htmlFor="scenario-end">例外期間の終了日</label>
+                      <input id="scenario-end" type="date" required value={adjustment.end_date}
+                        min={adjustment.start_date || form.start_date} max={form.end_date}
+                        onInput={(event) => updateForm({ scenarioAdjustment: { ...adjustment, end_date: event.currentTarget.value } })} />
+                    </>
+                  )}
+                </>
+              )}
             </>
           )}
           <button className="primary" type="submit">

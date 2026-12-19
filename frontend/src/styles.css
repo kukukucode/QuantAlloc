@@ -645,6 +645,21 @@ tbody tr:first-child th {
   background: var(--accent-soft);
   font-weight: 650;
 }
+.scenario-results {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.scenario-results h3 {
+  margin: 0 0 8px;
+}
+.scenario-results > .table-scroll,
+.scenario-results > .analysis-notice {
+  margin-top: 12px;
+}
+.scenario-results > .chart {
+  height: clamp(220px, 28vw, 300px);
+}
 .asset-summary .muted {
   margin: 0 0 8px;
 }
