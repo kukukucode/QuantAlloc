@@ -42,14 +42,36 @@ def scenario_quantiles(
     weights: pd.Series,
     paths: np.ndarray,
     months: int,
+    *,
+    cash_flows: tuple[float, float] | None = None,
 ) -> np.ndarray:
-    """Return monthly 10th, 50th and 90th percentiles of buy-and-hold wealth."""
+    """Return monthly return quantiles or wealth quantiles with cash flows.
+
+    Cash flows specify the starting capital and a deposit at each month end.
+    Each deposit buys holdings in the original allocation.
+    """
     monthly_closes = np.rint(np.linspace(0, paths.shape[1], months + 1)).astype(int)
     growth = log_returns[weights.index].to_numpy()[paths]
     np.cumsum(growth, axis=1, out=growth)
+    month_end_growth = growth[:, monthly_closes[1:] - 1]
+    initial, monthly = (1.0, 0.0) if cash_flows is None else cash_flows
+    allocation = weights.to_numpy()
     with np.errstate(over="ignore", invalid="ignore"):
-        wealth = np.exp(growth[:, monthly_closes[1:] - 1]) @ weights.to_numpy()
+        if monthly:
+            factors = np.exp(np.diff(month_end_growth, axis=1, prepend=0.0))
+            deposit = monthly * allocation
+            holdings = initial * allocation
+            wealth = np.empty(factors.shape[:2])
+            for month, month_factors in enumerate(factors.swapaxes(0, 1)):
+                holdings = holdings * month_factors + deposit
+                wealth[:, month] = holdings.sum(axis=1)
+        else:
+            wealth = np.exp(month_end_growth) @ (initial * allocation)
     if not np.isfinite(wealth).all():
         raise ValueError("scenario growth must be finite")
-    quantiles = np.quantile(wealth - 1.0, [0.1, 0.5, 0.9], axis=0).T
-    return np.vstack((np.zeros(3), quantiles))
+    start = initial
+    if cash_flows is None:
+        wealth -= 1.0
+        start = 0.0
+    quantiles = np.quantile(wealth, [0.1, 0.5, 0.9], axis=0).T
+    return np.vstack((np.full(3, start), quantiles))

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from src.dashboard_settings import DashboardSettings
 from src.data_provider import fetch_liquidity_history, fetch_prices
@@ -129,11 +129,27 @@ class ScenarioAdjustment(DateRange):
     ticker: str = Field(min_length=1, max_length=20)
 
 
+class ScenarioCashFlows(BaseModel):
+    """Cash flows expressed in units of a common capital scale."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    initial: FiniteFloat = Field(ge=0, le=1)
+    monthly: FiniteFloat = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def require_investment(self) -> "ScenarioCashFlows":
+        if self.initial == 0 and self.monthly == 0:
+            raise ValueError("initial or monthly investment must be positive")
+        return self
+
+
 class ScenarioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     months: Literal[3, 6, 12] = 12
     adjustment: ScenarioAdjustment | None = None
+    cash_flows: ScenarioCashFlows | None = None
 
 
 class AnalysisRequest(DateRange):
@@ -216,6 +232,7 @@ class ScenarioComparison(BaseModel):
     adjusted: list[ScenarioPoint] | None = None
     unavailable_reason: str | None = None
     adjustment_unavailable_reason: str | None = None
+    value_unit: Literal["return", "capital_multiple"] = "return"
 
 
 class AnalysisResponse(BaseModel):
@@ -272,12 +289,19 @@ def _scenario_comparison(
     log_returns = np.log1p(complete)
     horizon = max(request.months, round(periods_per_year * request.months / 12))
     paths = block_paths(len(log_returns), horizon)
+    cash_flows = (
+        (request.cash_flows.initial, request.cash_flows.monthly)
+        if request.cash_flows is not None
+        else None
+    )
 
     def summarize(history: pd.DataFrame) -> list[ScenarioPoint]:
         return [
             ScenarioPoint(month=month, pessimistic=low, typical=median, optimistic=high)
             for month, (low, median, high) in enumerate(
-                scenario_quantiles(history, weights, paths, request.months)
+                scenario_quantiles(
+                    history, weights, paths, request.months, cash_flows=cash_flows
+                )
             )
         ]
 
@@ -294,6 +318,7 @@ def _scenario_comparison(
             observations=len(complete),
         ),
         baseline=baseline,
+        value_unit="capital_multiple" if cash_flows is not None else "return",
     )
     if request.adjustment is not None:
         step = request.adjustment

@@ -34,3 +34,21 @@ def test_scenarios_use_common_blocks_and_compound_each_holding():
     result = scenario_quantiles(returns, weights, paths, months=3)
     np.testing.assert_allclose(result[0], 0)
     np.testing.assert_allclose(result[-1], 0.6 * (1.01**63 - 1))
+
+
+@pytest.mark.parametrize(
+    ("initial", "expected"),
+    [(0.5, [0.5, 0.85, 1.5, 2.75]), (0.0, [0.0, 0.1, 0.25, 0.5])],
+)
+def test_month_end_deposits_use_original_allocation(initial, expected):
+    returns = pd.DataFrame({"A": np.full(3, np.log(2)), "B": np.zeros(3)})
+    weights = pd.Series({"A": 0.5, "B": 0.5})
+    paths = np.tile(np.arange(3), (5, 1))
+
+    result = scenario_quantiles(
+        returns, weights, paths, months=3, cash_flows=(initial, 0.1)
+    )
+
+    np.testing.assert_allclose(
+        result, np.repeat(np.array(expected)[:, None], 3, axis=1)
+    )

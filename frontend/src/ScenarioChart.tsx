@@ -5,13 +5,16 @@ import type { scenarioLevels } from './PortfolioScenarios'
 
 Chart.register(CategoryScale, LinearScale, LineController, LineElement, PointElement, Legend, Tooltip)
 
-export default function ScenarioChart({ points, levels, startingValue, currency }: {
+export default function ScenarioChart({ points, levels, scale, offset, investment, currency }: {
   points: ScenarioPoint[]
   levels: typeof scenarioLevels
-  startingValue: number
+  scale: number
+  offset: number
+  investment: { initial: number; monthly: number }
   currency: string
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const { initial, monthly } = investment
 
   useEffect(() => {
     if (!canvas.current) return
@@ -25,13 +28,22 @@ export default function ScenarioChart({ points, levels, startingValue, currency 
       type: 'line',
       data: {
         labels: points.map(({ month }) => month === 0 ? '開始' : `${month}か月後`),
-        datasets: levels.map(({ key, label, color, dash }) => ({
-          label,
-          data: points.map((point) => startingValue * (1 + point[key])),
-          borderColor: theme.getPropertyValue(color).trim(),
-          backgroundColor: theme.getPropertyValue(color).trim(),
-          borderDash: [...dash],
-        })),
+        datasets: [
+          ...levels.map(({ key, label, color, dash }) => ({
+            label,
+            data: points.map((point) => scale * (point[key] + offset)),
+            borderColor: theme.getPropertyValue(color).trim(),
+            backgroundColor: theme.getPropertyValue(color).trim(),
+            borderDash: [...dash],
+          })),
+          ...(monthly > 0 ? [{
+            label: '投資元本',
+            data: points.map(({ month }) => initial + month * monthly),
+            borderColor: muted,
+            backgroundColor: muted,
+            borderDash: [2, 4],
+          }] : []),
+        ],
       },
       options: {
         animation: false,
@@ -50,11 +62,12 @@ export default function ScenarioChart({ points, levels, startingValue, currency 
       },
     })
     return () => chart.destroy()
-  }, [points, levels, startingValue, currency])
+  }, [points, levels, scale, offset, initial, monthly, currency])
 
   return (
     <div className="chart">
-      <canvas ref={canvas} role="img" aria-label="悲観・通常・楽観シナリオの資産額推移" />
+      <canvas ref={canvas} role="img"
+        aria-label={monthly > 0 ? '悲観・通常・楽観シナリオの資産額と投資元本の推移' : '悲観・通常・楽観シナリオの資産額推移'} />
     </div>
   )
 }

@@ -87,6 +87,8 @@ def test_api_uses_prior_training_for_short_evaluation(
         {"benchmarks": []},
         {"tickers": ["7203", "7203.t"]},
         {"tickers": []},
+        {"scenario": {"cash_flows": {"initial": 0, "monthly": 0}}},
+        {"scenario": {"cash_flows": {"initial": 1, "monthly": -0.01}}},
         {"tickers": [str(7200 + index) for index in range(api.MAX_TICKERS + 1)]},
     ],
 )
@@ -197,6 +199,7 @@ def test_scenario_adjusts_only_the_projection(monkeypatch):
     end = scenario["baseline"][-1]
     assert end["pessimistic"] <= end["typical"] <= end["optimistic"]
     assert scenario["adjusted"][-1]["typical"] < end["typical"]
+    assert scenario["value_unit"] == "return"
     missing_reference = call_api(
         "POST",
         "/api/analysis",
@@ -214,6 +217,34 @@ def test_scenario_adjusts_only_the_projection(monkeypatch):
     assert missing_reference["baseline"]
     assert missing_reference["adjusted"] is None
     assert missing_reference["adjustment_unavailable_reason"]
+
+
+def test_scenario_includes_month_end_deposits_with_zero_initial_investment(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=130)
+    prices = pd.DataFrame(100.0, index=dates, columns=["7203.T"])
+    benchmark = prices.rename(columns={"7203.T": BENCHMARK_TICKER})
+
+    def fetch(tickers, *args, **kwargs):
+        return benchmark if tickers == [BENCHMARK_TICKER] else prices
+
+    monkeypatch.setattr(api, "fetch_prices", fetch)
+    response = call_api(
+        "POST",
+        "/api/analysis",
+        json={
+            "strategy": "equal_weight",
+            "tickers": ["7203.T"],
+            "start_date": "2024-01-01",
+            "end_date": str(dates[-1].date()),
+            "scenario": {"months": 3, "cash_flows": {"initial": 0, "monthly": 1}},
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["performance"][0]["period_return"] == 0
+    scenario = payload["scenario"]
+    assert scenario["value_unit"] == "capital_multiple"
+    assert [point["typical"] for point in scenario["baseline"]] == [0, 1, 2, 3]
 
 
 def test_api_can_show_one_return_before_a_later_listing(monkeypatch):
