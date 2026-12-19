@@ -19,7 +19,11 @@ export type AnalysisRequest = {
   tickers: string[]
   benchmarks: BenchmarkId[] | null
   impact_initial_capital?: number | null
-  scenario?: { months: 3 | 6 | 12; adjustment: ScenarioAdjustment | null }
+  scenario?: {
+    months: 3 | 6 | 12
+    adjustment: ScenarioAdjustment | null
+    cash_flows?: { initial: number; monthly: number }
+  }
 }
 
 export type AnalysisConfig = {
@@ -99,6 +103,7 @@ export type AnalysisResponse = {
     adjusted: ScenarioPoint[] | null
     unavailable_reason: string | null
     adjustment_unavailable_reason: string | null
+    value_unit: 'return' | 'capital_multiple'
   } | null
 }
 

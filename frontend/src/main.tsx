@@ -42,6 +42,7 @@ type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers' | 'impact_initial
   capitals: Record<string, string>
   scenarioMonths: 0 | 3 | 6 | 12
   scenarioAdjustment: ScenarioAdjustment | null
+  scenarioAmounts: Record<string, { initial: string; monthly: string }>
 }
 type AnalysisPage = 'portfolio' | 'stock'
 const pages = {
@@ -65,11 +66,12 @@ function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['
   return (key === 'sharpe' ? decimal : percent).format(value)
 }
 
-function Result({ result, selected, page, capital }: {
+function Result({ result, selected, page, capital, investment }: {
   result: AnalysisResponse
   selected: SymbolMatch[]
   page: AnalysisPage
   capital?: number
+  investment?: { initial: number; monthly: number }
 }) {
   const [chartMode, setChartMode] = useState<'amount' | 'return'>('amount')
   const { evaluation, performance, cumulative_returns: points, requested, execution } = result
@@ -215,8 +217,8 @@ function Result({ result, selected, page, capital }: {
         {requested.benchmarks?.includes('mixed') && '日米50/50はTOPIXとS&P 500の連動ETFを63評価日ごとに均等配分します。'}
         {(requested.benchmarks?.includes('all_country') || requested.tickers.some((symbol) => symbol.startsWith('FUND:'))) && '投資信託は分配金再投資ベースの基準価額で評価します。'}
       </p>
-      {result.scenario && capital !== undefined && (
-        <PortfolioScenarios result={result} startingValue={capital * (1 + periodReturn)} />
+      {result.scenario && investment && (
+        <PortfolioScenarios result={result} investment={investment} />
       )}
     </>
   )
@@ -236,6 +238,7 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
       capitals: {},
       scenarioMonths: 0,
       scenarioAdjustment: null,
+      scenarioAmounts: {},
     }
   })
   const [error, setError] = useState('')
@@ -244,6 +247,8 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
   const marketId = marketForSelection(form.selected)
   const market = config.markets[marketId]
   const capital = form.capitals[market.currency] ?? (market.currency === 'JPY' ? '10000000' : '100000')
+  const scenarioAmounts = form.scenarioAmounts[market.currency] ?? { initial: capital, monthly: '0' }
+  const investment = { initial: Number(scenarioAmounts.initial), monthly: Number(scenarioAmounts.monthly) }
   const benchmarks = form.benchmarks ?? [config.default_benchmarks[marketId]]
   const adjustment = form.scenarioAdjustment &&
     form.selected.some(({ symbol }) => symbol === form.scenarioAdjustment?.ticker)
@@ -279,12 +284,23 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
       setError('初期運用額には正の金額を入力してください。')
       return
     }
+    const scale = Math.max(investment.initial, investment.monthly)
+    if (form.scenarioMonths && (
+      !Number.isFinite(scale) || scale <= 0 || investment.initial < 0 || investment.monthly < 0
+    )) {
+      setError('初期投資額か月間積立額の少なくとも一方に、正の金額を入力してください。')
+      return
+    }
 
     setBusy(true)
     try {
       const request: AnalysisRequest = { start_date, end_date, strategy, market: marketId, tickers, benchmarks }
       if (form.compareExecution) request.impact_initial_capital = Number(capital)
-      if (form.scenarioMonths) request.scenario = { months: form.scenarioMonths, adjustment }
+      if (form.scenarioMonths) request.scenario = {
+        months: form.scenarioMonths,
+        adjustment,
+        cash_flows: { initial: investment.initial / scale, monthly: investment.monthly / scale },
+      }
       setResult(await analyze(request))
     } catch (reason) {
       setError(errorMessage(reason))
@@ -394,6 +410,16 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
               </select>
               {form.scenarioMonths > 0 && (
                 <>
+                  <label htmlFor="scenario-initial">初期投資額（{market.currency}）</label>
+                  <input id="scenario-initial" type="number" min="0" step="any" required value={scenarioAmounts.initial}
+                    onInput={(event) => updateForm({
+                      scenarioAmounts: { ...form.scenarioAmounts, [market.currency]: { ...scenarioAmounts, initial: event.currentTarget.value } },
+                    })} />
+                  <label htmlFor="scenario-monthly">月間積立額（{market.currency}）</label>
+                  <input id="scenario-monthly" type="number" min="0" step="any" required value={scenarioAmounts.monthly}
+                    onInput={(event) => updateForm({
+                      scenarioAmounts: { ...form.scenarioAmounts, [market.currency]: { ...scenarioAmounts, monthly: event.currentTarget.value } },
+                    })} />
                   <label htmlFor="scenario-ticker">例外期間を調整する銘柄</label>
                   <select
                     id="scenario-ticker"
@@ -465,7 +491,11 @@ function AnalysisWorkspace({ page, config }: { page: AnalysisPage; config: Analy
         {!result && !busy && !error && (
           <p className="empty">{singleStock ? '銘柄を1つ選び、分析を実行してください。' : '分析を実行すると、銘柄配分・資産額の推移・成績比較を表示します。'}</p>
         )}
-        {result && <Result result={result} selected={form.selected} page={page} capital={singleStock ? undefined : Number(capital)} />}
+        {result && (
+          <Result result={result} selected={form.selected} page={page}
+            capital={singleStock ? undefined : Number(capital)}
+            investment={form.scenarioMonths ? investment : undefined} />
+        )}
       </section>
     </div>
   )
