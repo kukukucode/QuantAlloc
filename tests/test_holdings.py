@@ -131,3 +131,100 @@ def test_missing_quote_does_not_report_partial_total(monkeypatch):
     )
     assert response.status_code == 422, response.text
     assert "MSFT" in response.json()["detail"]
+
+
+def test_cash_only_has_flat_scenarios_without_market_data(monkeypatch):
+    monkeypatch.setattr(
+        api,
+        "fetch_valuation_closes",
+        lambda *args: pytest.fail("unexpected quote request"),
+    )
+    answer = call_api(
+        "POST",
+        "/api/holdings",
+        json={
+            "market": "jp",
+            "cash_jpy": 200000,
+            "scenario_months": 3,
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    result = answer.json()
+    assert result["currency"] == "JPY"
+    assert result["cash_jpy"] == result["total_value"] == 200000
+    assert len(result["scenario"]["baseline"]) == 4
+    assert all(point["typical"] == 0 for point in result["scenario"]["baseline"])
+
+
+def test_yen_cash_converts_us_stocks_and_changes_their_weight(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=160)
+    prices = pd.DataFrame({"AAPL": 100.0, api.USDJPY_TICKER: 150.0}, index=dates)
+    monkeypatch.setattr(api, "fetch_valuation_closes", lambda *args: prices)
+    monkeypatch.setattr(api, "fetch_prices", lambda *args, **kwargs: prices)
+    answer = call_api(
+        "POST",
+        "/api/holdings",
+        json={
+            "valuation_date": str(dates[-1].date()),
+            "market": "us",
+            "positions": {"AAPL": 2},
+            "cash_jpy": 30000,
+            "scenario_months": 6,
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    result = answer.json()
+    assert result["currency"] == "JPY"
+    assert result["total_value"] == 60000
+    assert result["positions"][0]["weight"] == 0.5
+    assert result["scenario"]["baseline"][-1]["typical"] == pytest.approx(0)
+
+
+def test_fund_fee_change_is_applied_on_top_of_net_nav_only(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=160)
+    fund = "FUND:253425"
+    nav = pd.Series(10000.0, index=dates, name=fund)
+    monkeypatch.setattr(api, "fetch_fund_nav", lambda *args: nav)
+    monkeypatch.setattr(api, "fetch_fund_prices", lambda *args: nav)
+    answer = call_api(
+        "POST",
+        "/api/holdings",
+        json={
+            "valuation_date": str(dates[-1].date()),
+            "market": "jp",
+            "positions": {fund: 10000},
+            "cash_jpy": 10000,
+            "scenario_months": 12,
+            "fund_fee_changes": {fund: 0.01},
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    result = answer.json()
+    assert result["total_value"] == 20000
+    assert result["scenario"]["baseline"][-1]["typical"] == pytest.approx(-0.005)
+
+
+def test_fund_value_input_does_not_guess_units_or_reprice(monkeypatch):
+    fund = "FUND:8931224C"
+    dates = pd.bdate_range("2025-01-01", periods=160)
+    nav = pd.Series(10000.0, index=dates, name=fund)
+    monkeypatch.setattr(
+        api, "fetch_fund_nav", lambda *args: pytest.fail("input value was repriced")
+    )
+    monkeypatch.setattr(api, "fetch_fund_prices", lambda *args: nav)
+    answer = call_api(
+        "POST",
+        "/api/holdings",
+        json={
+            "valuation_date": str(dates[-1].date()),
+            "market": "jp",
+            "fund_values_jpy": {fund: 120000},
+            "scenario_months": 3,
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    result = answer.json()
+    assert result["total_value"] == 120000
+    assert result["positions"][0]["quantity"] is None
+    assert result["positions"][0]["price"] is None
+    assert result["scenario"]["baseline"][-1]["typical"] == pytest.approx(0)

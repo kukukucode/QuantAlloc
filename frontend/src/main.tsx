@@ -217,7 +217,8 @@ function Result({ result, selected, page, capital, investment }: {
       </p>
       {result.scenario && investment && (
         <PortfolioScenarios scenario={result.scenario} currency={result.currency}
-          adjustment={requested.scenario?.adjustment} benchmarkLabel={result.benchmark_label} investment={investment} />
+          adjustment={requested.scenario?.adjustment} benchmarkLabel={result.benchmark_label} investment={investment}
+          funds={requested.tickers.some((ticker) => ticker.startsWith('FUND:'))} />
       )}
     </>
   )

@@ -11,10 +11,11 @@ const percent = new Intl.NumberFormat('ja-JP', {
   maximumFractionDigits: 2,
 })
 
-export default function AllocationChart({ weights, date, selected }: {
+export default function AllocationChart({ weights, date, selected, unit = '銘柄' }: {
   weights: Record<string, number>
   date: string
   selected: SymbolMatch[]
+  unit?: string
 }) {
   const title = useId()
   const entries = Object.entries(weights)
@@ -47,7 +48,7 @@ export default function AllocationChart({ weights, date, selected }: {
             : { backgroundImage: `conic-gradient(${holdings.map(({ stop }) => stop).join(', ')})` }}
           aria-hidden="true"
         >
-          <span><strong>{holdings.length}</strong>銘柄</span>
+          <span><strong>{holdings.length}</strong>{unit}</span>
         </div>
         <dl className="allocation-legend">
           {holdings.map(({ symbol, label, weight, color }) => (

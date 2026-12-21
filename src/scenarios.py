@@ -44,16 +44,21 @@ def scenario_quantiles(
     months: int,
     *,
     cash_flows: tuple[float, float] | None = None,
+    annual_cost_changes: pd.Series | None = None,
 ) -> np.ndarray:
     """Return monthly return quantiles or wealth quantiles with cash flows.
 
     Cash flows specify the starting capital and a deposit at each month end.
-    Each deposit buys holdings in the original allocation.
+    Each deposit buys holdings in the original allocation. Annual cost changes
+    compound only over the projected months, on top of observed net returns.
     """
     monthly_closes = np.rint(np.linspace(0, paths.shape[1], months + 1)).astype(int)
     growth = log_returns[weights.index].to_numpy()[paths]
     np.cumsum(growth, axis=1, out=growth)
     month_end_growth = growth[:, monthly_closes[1:] - 1]
+    if annual_cost_changes is not None:
+        costs = annual_cost_changes.reindex(weights.index, fill_value=0.0).to_numpy()
+        month_end_growth += np.arange(1, months + 1)[:, None] * np.log1p(-costs) / 12
     initial, monthly = (1.0, 0.0) if cash_flows is None else cash_flows
     allocation = weights.to_numpy()
     with np.errstate(over="ignore", invalid="ignore"):
