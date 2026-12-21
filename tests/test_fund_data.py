@@ -3,6 +3,8 @@
 from datetime import date
 from io import BytesIO
 
+import pytest
+
 from src import fund_data
 
 
@@ -63,3 +65,51 @@ def test_sbi_chart_compounds_factors_that_include_distributions(monkeypatch):
         ).tolist() == [10000, 10000]
     finally:
         fund_data._nav_history.cache_clear()
+
+
+def test_rakuten_csv_uses_separate_quote_and_reinvested_values(monkeypatch):
+    payload = (
+        "基準日,基準価額(円),分配金再投資基準価額(円),純資産総額(億円),分配金(円)\n"
+        "2025/05/20,10000,10000,1,\n2025/05/21,9900,10100,1,200\n"
+    ).encode("cp932")
+
+    def open_csv(url, *, timeout):
+        assert url == f"{fund_data.RAKUTEN_URL}100105.csv"
+        return BytesIO(payload)
+
+    monkeypatch.setattr(fund_data, "urlopen", open_csv)
+    fund_data._nav_history.cache_clear()
+    try:
+        symbol = "FUND:9I312249"
+        assert fund_data.fetch_fund_nav(
+            symbol, "2025-05-20", "2025-05-22"
+        ).tolist() == [10000, 9900]
+        assert fund_data.fetch_fund_prices(
+            symbol, "2025-05-20", "2025-05-22"
+        ).tolist() == [10000, 10100]
+    finally:
+        fund_data._nav_history.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("query", "symbol"),
+    [
+        ("楽天ＶＴＩ", "FUND:9I312179"),
+        ("９Ｉ３１２１７９", "FUND:9I312179"),
+        ("0331418a", "FUND:253425"),
+        ("ＳＰ ５００", "FUND:9I31223A"),
+        ("ＦＡＮＧ＋", "FUND:04311181"),
+        ("世界のベスト", "FUND:18312991"),
+        ("ニッセイ NASDAQ-100", "FUND:29313233"),
+        ("ＳＢＩ ＳＣＨＤ", "FUND:8931224C"),
+        ("ＳＢＩ ＳＣＨＤ", "FUND:89312259"),
+    ],
+)
+def test_fund_search_matches_products_by_alias_or_code(query, symbol):
+    assert symbol in {match.symbol for match in fund_data.search_funds(query)}
+
+
+def test_emaxis_search_returns_only_emaxis_funds():
+    matches = fund_data.search_funds("イーマクシス")
+    assert matches
+    assert all(match.name.startswith("eMAXIS") for match in matches)

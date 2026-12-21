@@ -228,3 +228,28 @@ def test_fund_value_input_does_not_guess_units_or_reprice(monkeypatch):
     assert result["positions"][0]["quantity"] is None
     assert result["positions"][0]["price"] is None
     assert result["scenario"]["baseline"][-1]["typical"] == pytest.approx(0)
+
+
+def test_scenario_for_funds_with_different_quote_dates(monkeypatch):
+    dates = pd.bdate_range("2024-01-01", periods=160)
+    rakuten = "FUND:9I312179"
+    invesco = "FUND:18312991"
+    histories = {
+        rakuten: pd.Series(10000.0, index=dates[1:], name=rakuten),
+        invesco: pd.Series(10000.0, index=dates[:-1], name=invesco),
+    }
+    monkeypatch.setattr(
+        api, "fetch_fund_prices", lambda symbol, *args: histories[symbol]
+    )
+    answer = call_api(
+        "POST",
+        "/api/holdings",
+        json={
+            "valuation_date": str(dates[-1].date()),
+            "market": "jp",
+            "fund_values_jpy": {rakuten: 10000, invesco: 20000},
+            "scenario_months": 3,
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["scenario"]["baseline"][-1]["typical"] == pytest.approx(0)

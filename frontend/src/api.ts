@@ -85,6 +85,7 @@ export type AnalysisConfig = {
   max_tickers: number
   max_holdings_tickers: number
   fund_names: Record<string, string>
+  fund_aliases: Record<string, string[]>
   estimation_window: number
   holding_period: number
   transaction_cost_bps: number
