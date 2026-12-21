@@ -22,3 +22,44 @@ def test_nav_parser_uses_reinvested_history_and_exclusive_end(monkeypatch):
         assert nav.tolist() == [10000.0, 9000.0]
     finally:
         fund_data._nav_history.cache_clear()
+
+
+def test_nissei_csv_uses_published_and_reinvested_nav(monkeypatch):
+    csv = (
+        "日付,ファンド名,基準価額,税引前分配金再投資基準価額,純資産総額,前日比\n"
+        "2024年01月05日,例,10000,10100,1,0\n2024年01月04日,例,9900,9900,1,0\n"
+    ).encode("cp932")
+    monkeypatch.setattr(fund_data, "urlopen", lambda *args, **kwargs: BytesIO(csv))
+    fund_data._nav_history.cache_clear()
+    try:
+        symbol = "FUND:29314233"
+        assert fund_data.fetch_fund_nav(
+            symbol, "2024-01-04", "2024-01-06"
+        ).tolist() == [9900, 10000]
+        assert fund_data.fetch_fund_prices(
+            symbol, "2024-01-04", "2024-01-06"
+        ).tolist() == [9900, 10100]
+    finally:
+        fund_data._nav_history.cache_clear()
+
+
+def test_sbi_chart_compounds_factors_that_include_distributions(monkeypatch):
+    payload = (
+        '<?xml version="1.0" encoding="Shift_JIS"?>'
+        "<morningstarXML><fund><year><month>"
+        '<day value="01" year="2025" month="06" price="10000" return_value="1"/>'
+        '<day value="02" year="2025" month="06" price="9800" divident="200" return_value="1"/>'
+        "</month></year></fund></morningstarXML>"
+    ).encode("cp932")
+    monkeypatch.setattr(fund_data, "urlopen", lambda *args, **kwargs: BytesIO(payload))
+    fund_data._nav_history.cache_clear()
+    try:
+        symbol = "FUND:8931224C"
+        assert fund_data.fetch_fund_nav(
+            symbol, "2025-06-01", "2025-06-03"
+        ).tolist() == [10000, 9800]
+        assert fund_data.fetch_fund_prices(
+            symbol, "2025-06-01", "2025-06-03"
+        ).tolist() == [10000, 10000]
+    finally:
+        fund_data._nav_history.cache_clear()

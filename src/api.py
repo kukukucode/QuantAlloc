@@ -65,10 +65,12 @@ InstrumentKind = Literal["jp", "us", "fund"]
 MarketId = Literal["jp", "us", "mixed"]
 BenchmarkId = Literal["topix", "sp500", "nikkei225", "all_country", "mixed"]
 MAX_TICKERS = 15
+MAX_HOLDINGS_TICKERS = 30
 MIN_ANNUALIZED_OBSERVATIONS = 126
 USDJPY_TICKER = "JPY=X"
 HOLDINGS_QUOTE_LOOKBACK_DAYS = 14
 HOLDINGS_SCENARIO_LOOKBACK_DAYS = 3 * 365
+CASH_JPY = "JPY:CASH"
 JAPAN_TIME = timezone(timedelta(hours=9), "JST")
 
 
@@ -165,7 +167,14 @@ class HoldingsRequest(BaseModel):
     valuation_date: date | None = None
     market: MarketId
     positions: dict[str, Annotated[FiniteFloat, Field(gt=0)]] = Field(
-        min_length=1, max_length=MAX_TICKERS
+        default_factory=dict, max_length=MAX_HOLDINGS_TICKERS
+    )
+    fund_values_jpy: dict[str, Annotated[FiniteFloat, Field(gt=0)]] = Field(
+        default_factory=dict, max_length=MAX_HOLDINGS_TICKERS
+    )
+    cash_jpy: FiniteFloat = Field(default=0, ge=0)
+    fund_fee_changes: dict[str, Annotated[FiniteFloat, Field(gt=-1, lt=1)]] = Field(
+        default_factory=dict, max_length=MAX_HOLDINGS_TICKERS
     )
     scenario_months: Literal[3, 6, 12] | None = None
 
@@ -194,6 +203,8 @@ class AnalysisConfig(BaseModel):
     benchmarks: dict[BenchmarkId, BenchmarkConfig]
     default_benchmarks: dict[MarketId, BenchmarkId]
     max_tickers: int
+    max_holdings_tickers: int
+    fund_names: dict[str, str]
     estimation_window: int
     holding_period: int
     transaction_cost_bps: int
@@ -255,9 +266,9 @@ class ScenarioComparison(BaseModel):
 
 class HoldingValue(BaseModel):
     ticker: str
-    quantity: FiniteFloat
-    price: FiniteFloat
-    price_date: date
+    quantity: FiniteFloat | None
+    price: FiniteFloat | None
+    price_date: date | None
     price_currency: Literal["JPY", "USD"]
     price_unit: int
     value: FiniteFloat
@@ -274,6 +285,7 @@ class HoldingsResponse(BaseModel):
     currency: str
     total_value: FiniteFloat
     positions: list[HoldingValue]
+    cash_jpy: FiniteFloat = 0
     fx: FxQuote | None = None
     scenario: ScenarioComparison | None = None
 
@@ -312,6 +324,7 @@ def _scenario_comparison(
     request: ScenarioRequest,
     periods_per_year: int,
     benchmark_returns: pd.Series | None = None,
+    annual_cost_changes: pd.Series | None = None,
 ) -> ScenarioComparison:
     if weights is None:
         return ScenarioComparison(
@@ -342,7 +355,12 @@ def _scenario_comparison(
             ScenarioPoint(month=month, pessimistic=low, typical=median, optimistic=high)
             for month, (low, median, high) in enumerate(
                 scenario_quantiles(
-                    history, weights, paths, request.months, cash_flows=cash_flows
+                    history,
+                    weights,
+                    paths,
+                    request.months,
+                    cash_flows=cash_flows,
+                    annual_cost_changes=annual_cost_changes,
                 )
             )
         ]
@@ -637,6 +655,8 @@ def configuration() -> AnalysisConfig:
         benchmarks=BENCHMARKS,
         default_benchmarks=DEFAULT_BENCHMARKS,
         max_tickers=MAX_TICKERS,
+        max_holdings_tickers=MAX_HOLDINGS_TICKERS,
+        fund_names=FUND_NAMES,
         estimation_window=settings.estimation_window,
         holding_period=settings.holding_period,
         transaction_cost_bps=round(settings.transaction_cost_rate * 10_000),
@@ -689,20 +709,28 @@ async def search_instruments(
 def _holdings_scenario(
     valuation_date: date,
     symbols: list[str],
-    market: MarketId,
+    convert_usd: bool,
     weights: pd.Series,
     months: Literal[3, 6, 12],
+    fund_fee_changes: dict[str, float],
 ) -> ScenarioComparison:
+    if not symbols:
+        return ScenarioComparison(
+            baseline=[
+                ScenarioPoint(month=month, pessimistic=0, typical=0, optimistic=0)
+                for month in range(months + 1)
+            ]
+        )
     start = date.fromordinal(
         max(1, valuation_date.toordinal() - HOLDINGS_SCENARIO_LOOKBACK_DAYS)
     ).isoformat()
     end = (valuation_date + timedelta(days=1)).isoformat()
     listed = [symbol for symbol in symbols if symbol not in FUND_NAMES]
-    if market == "mixed":
+    if convert_usd:
         listed.append(USDJPY_TICKER)
     try:
         prices = (
-            fetch_prices(listed, start, end, fill_missing=False)
+            fetch_prices(listed, start, end, fill_missing=False, threads=4)
             if listed
             else pd.DataFrame()
         )
@@ -718,17 +746,23 @@ def _holdings_scenario(
     # returns with the same historical exchange rates for all US positions.
     prices = prices.loc[start : str(valuation_date)]
     prices = prices.where(np.isfinite(prices) & (prices > 0))
-    if market == "mixed":
+    if convert_usd:
         usd = [symbol for symbol in symbols if not _is_yen_asset(symbol)]
         prices[usd] = prices[usd].mul(prices[USDJPY_TICKER], axis=0)
     values = prices[symbols].dropna()
     returns = values.pct_change(fill_method=None).dropna()
+    if CASH_JPY in weights:
+        returns[CASH_JPY] = 0.0
     periods_per_year = 252
     if len(returns) >= MIN_ANNUALIZED_OBSERVATIONS:
         span = (returns.index[-1] - returns.index[0]).days
         periods_per_year = max(1, round((len(returns) - 1) * 365.25 / span))
     return _scenario_comparison(
-        returns, weights, ScenarioRequest(months=months), periods_per_year
+        returns,
+        weights,
+        ScenarioRequest(months=months),
+        periods_per_year,
+        annual_cost_changes=pd.Series(fund_fee_changes) if fund_fee_changes else None,
     )
 
 
@@ -739,13 +773,32 @@ def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
     as_of = request.valuation_date or today
     if as_of > today:
         raise HTTPException(422, "評価日は今日以前にしてください。")
-    symbols = _normalize_tickers(list(request.positions), request.market)
+    raw_symbols = [*request.positions, *request.fund_values_jpy]
+    if not raw_symbols and request.cash_jpy == 0:
+        raise HTTPException(422, "保有銘柄か現金・銀行預金の金額を入力してください。")
+    if len(raw_symbols) > MAX_HOLDINGS_TICKERS:
+        raise HTTPException(
+            422, f"保有銘柄は{MAX_HOLDINGS_TICKERS}件まで入力できます。"
+        )
+    symbols = _normalize_tickers(raw_symbols, request.market) if raw_symbols else []
+    quantity_symbols = symbols[: len(request.positions)]
+    value_symbols = symbols[len(request.positions) :]
+    if any(symbol not in FUND_NAMES for symbol in value_symbols):
+        raise HTTPException(422, "入力評価額は対応している投資信託に指定してください。")
+    if any(
+        symbol not in symbols or symbol not in FUND_NAMES
+        for symbol in request.fund_fee_changes
+    ):
+        raise HTTPException(422, "費用差は保有している投資信託に指定してください。")
+    convert_usd = any(not _is_yen_asset(symbol) for symbol in symbols) and (
+        request.market == "mixed" or request.cash_jpy > 0
+    )
     start = date.fromordinal(
         max(1, as_of.toordinal() - HOLDINGS_QUOTE_LOOKBACK_DAYS)
     ).isoformat()
     end = (as_of + timedelta(days=1)).isoformat()
-    listed = [symbol for symbol in symbols if symbol not in FUND_NAMES]
-    if request.market == "mixed":
+    listed = [symbol for symbol in quantity_symbols if symbol not in FUND_NAMES]
+    if convert_usd:
         listed.append(USDJPY_TICKER)
     try:
         prices = (
@@ -753,9 +806,9 @@ def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
                 listed, start, (today + timedelta(days=1)).isoformat()
             )
             if listed
-            else pd.DataFrame()
+            else pd.DataFrame(index=pd.DatetimeIndex([]))
         )
-        quote_symbols = list(dict.fromkeys([*symbols, *listed]))
+        quote_symbols = list(dict.fromkeys([*quantity_symbols, *listed]))
         prices = _combine_prices(prices, quote_symbols, start, end, valuation=True)
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(502, "評価額に必要な価格を取得できませんでした。") from exc
@@ -773,11 +826,11 @@ def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
         )
 
     fx = None
-    if request.market == "mixed":
+    if convert_usd:
         rates = prices[USDJPY_TICKER].dropna()
         fx = FxQuote(date=rates.index[-1].date(), usd_jpy=rates.iloc[-1])
     holdings = []
-    for symbol, quantity in zip(symbols, request.positions.values()):
+    for symbol, quantity in zip(quantity_symbols, request.positions.values()):
         series = prices[symbol].dropna()
         price = float(series.iloc[-1])
         unit = 10000 if symbol in FUND_NAMES else 1
@@ -798,7 +851,20 @@ def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
                 weight=0.0,
             )
         )
-    total = sum(position.value for position in holdings)
+    holdings.extend(
+        HoldingValue(
+            ticker=symbol,
+            quantity=None,
+            price=None,
+            price_date=None,
+            price_currency="JPY",
+            price_unit=10000,
+            value=value,
+            weight=0.0,
+        )
+        for symbol, value in zip(value_symbols, request.fund_values_jpy.values())
+    )
+    total = sum(position.value for position in holdings) + request.cash_jpy
     if not math.isfinite(total):
         raise HTTPException(
             422, "評価額の合計を計算できません。保有数量を確認してください。"
@@ -808,16 +874,24 @@ def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
     )
     for position in holdings:
         position.weight = weights.loc[position.ticker]
+    if request.cash_jpy:
+        weights.loc[CASH_JPY] = request.cash_jpy / total
 
     return HoldingsResponse(
         valuation_date=as_of,
-        currency=MARKETS[request.market].currency,
+        currency="JPY" if request.cash_jpy else MARKETS[request.market].currency,
         total_value=total,
         positions=holdings,
+        cash_jpy=request.cash_jpy,
         fx=fx,
         scenario=(
             _holdings_scenario(
-                as_of, symbols, request.market, weights, request.scenario_months
+                as_of,
+                symbols,
+                convert_usd,
+                weights,
+                request.scenario_months,
+                request.fund_fee_changes,
             )
             if request.scenario_months is not None
             else None

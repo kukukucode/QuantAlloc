@@ -20,6 +20,7 @@ def fetch_prices(
     end: str | None = None,
     *,
     fill_missing: bool = True,
+    threads: bool | int = False,
 ) -> pd.DataFrame:
     """Fetch adjusted closing prices from Yahoo Finance.
 
@@ -29,6 +30,7 @@ def fetch_prices(
         end: Exclusive end date in YYYY-MM-DD format. Defaults to today.
         fill_missing: Carry forward past closes and trim to common coverage.
             When false, retain missing quotes for coverage-aware analysis.
+        threads: Whether to fetch prices concurrently, or a thread count.
 
     Returns:
         A date-indexed DataFrame with one adjusted-price column per ticker.
@@ -51,7 +53,7 @@ def fetch_prices(
         end=end,
         auto_adjust=True,
         progress=False,
-        threads=False,
+        threads=threads,
     )
     if raw_data.empty:
         if not fill_missing:
@@ -113,7 +115,7 @@ def fetch_valuation_closes(tickers: list[str], start: str, end: str) -> pd.DataF
         auto_adjust=False,
         actions=True,
         progress=False,
-        threads=False,
+        threads=4,
     )
     if raw.empty or "Close" not in raw:
         return pd.DataFrame(columns=tickers, index=pd.DatetimeIndex([]), dtype=float)

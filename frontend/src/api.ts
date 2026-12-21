@@ -19,6 +19,9 @@ export type HoldingsRequest = {
   valuation_date?: string
   market: MarketId
   positions: Record<string, number>
+  cash_jpy?: number
+  fund_values_jpy?: Record<string, number>
+  fund_fee_changes?: Record<string, number>
   scenario_months: 3 | 6 | 12 | null
 }
 
@@ -26,11 +29,12 @@ export type HoldingsResponse = {
   valuation_date: string
   currency: string
   total_value: number
+  cash_jpy: number
   positions: {
     ticker: string
-    quantity: number
-    price: number
-    price_date: string
+    quantity: number | null
+    price: number | null
+    price_date: string | null
     price_currency: 'JPY' | 'USD'
     price_unit: number
     value: number
@@ -79,6 +83,8 @@ export type AnalysisConfig = {
   benchmarks: Record<BenchmarkId, { label: string; symbols: string[] }>
   default_benchmarks: Record<MarketId, BenchmarkId>
   max_tickers: number
+  max_holdings_tickers: number
+  fund_names: Record<string, string>
   estimation_window: number
   holding_period: number
   transaction_cost_bps: number

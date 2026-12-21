@@ -654,6 +654,31 @@ tbody tr:first-child th {
   display: block;
   overflow-wrap: anywhere;
 }
+.holdings-input-details {
+  margin-bottom: 14px;
+}
+.holdings-input-details summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.holdings-input-details .holding-quantity {
+  margin-top: 10px;
+}
+.holdings-input-details textarea {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #abb8ce;
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  resize: vertical;
+}
+.holdings-input-details p {
+  margin: 4px 0;
+}
 .holdings-total {
   margin: 16px 0 0;
 }
