@@ -6,6 +6,46 @@ export type SymbolMatch = { symbol: string; name: string }
 export type ScenarioAdjustment = { ticker: string; start_date: string; end_date: string }
 export type ScenarioPoint = { month: number; pessimistic: number; typical: number; optimistic: number }
 type Evaluation = { start_date: string; end_date: string; observations: number }
+export type ScenarioComparison = {
+  sample: Evaluation | null
+  baseline: ScenarioPoint[]
+  adjusted: ScenarioPoint[] | null
+  unavailable_reason: string | null
+  adjustment_unavailable_reason: string | null
+  value_unit: 'return' | 'capital_multiple'
+}
+
+export type HoldingsRequest = {
+  valuation_date: string
+  market: MarketId
+  positions: Record<string, number>
+  scenario_months: 3 | 6 | 12 | null
+}
+
+export type HoldingsResponse = {
+  valuation_date: string
+  currency: string
+  total_value: number
+  positions: {
+    ticker: string
+    quantity: number
+    price: number
+    price_date: string
+    price_currency: 'JPY' | 'USD'
+    price_unit: number
+    value: number
+    weight: number
+  }[]
+  fx: { date: string; usd_jpy: number } | null
+  scenario: ScenarioComparison | null
+}
+
+export function marketForSelection(selected: SymbolMatch[]): MarketId {
+  const isYen = ({ symbol }: SymbolMatch) => symbol.endsWith('.T') || symbol.startsWith('FUND:')
+  const hasYen = selected.some(isYen)
+  const hasUsd = selected.some((asset) => !isYen(asset))
+  return hasUsd ? (hasYen ? 'mixed' : 'us') : 'jp'
+}
 export type InstrumentSearchResult = {
   matches: Record<InstrumentKind, SymbolMatch[]>
   unavailable_markets: ('jp' | 'us')[]
@@ -97,14 +137,7 @@ export type AnalysisResponse = {
   benchmarks: { id: BenchmarkId; label: string; score: PortfolioScore | null }[]
   cumulative_returns: { date: string; strategy: number; benchmarks: Partial<Record<BenchmarkId, number>>; impact?: number | null }[]
   execution?: ExecutionComparison | null
-  scenario?: {
-    sample: Evaluation | null
-    baseline: ScenarioPoint[]
-    adjusted: ScenarioPoint[] | null
-    unavailable_reason: string | null
-    adjustment_unavailable_reason: string | null
-    value_unit: 'return' | 'capital_multiple'
-  } | null
+  scenario?: ScenarioComparison | null
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -138,6 +171,14 @@ export function searchInstruments(query: string, signal: AbortSignal) {
 
 export function analyze(request: AnalysisRequest) {
   return requestJson<AnalysisResponse>('/api/analysis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+}
+
+export function analyzeHoldings(request: HoldingsRequest) {
+  return requestJson<HoldingsResponse>('/api/holdings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

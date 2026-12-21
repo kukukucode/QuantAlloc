@@ -102,3 +102,27 @@ def fetch_liquidity_history(
     except KeyError as exc:
         raise ValueError("liquidity history is unavailable") from exc
     return adjusted.reindex(columns=tickers), notional.reindex(columns=tickers)
+
+
+def fetch_valuation_closes(tickers: list[str], start: str, end: str) -> pd.DataFrame:
+    """Return local-currency closes per share outstanding on each price date."""
+    raw = yf.download(
+        tickers,
+        start=start,
+        end=end,
+        auto_adjust=False,
+        actions=True,
+        progress=False,
+        threads=False,
+    )
+    if raw.empty or "Close" not in raw:
+        return pd.DataFrame(columns=tickers, index=pd.DatetimeIndex([]), dtype=float)
+    prices = _price_field(raw, "Close", tickers).reindex(columns=tickers)
+    if "Stock Splits" not in raw:
+        return prices
+    splits = _price_field(raw, "Stock Splits", tickers).reindex_like(prices)
+    # Yahoo's Close restates old prices for later splits. Undo that restatement
+    # so the entered quantity can use the share count on the valuation date.
+    ratios = splits.where(splits > 0, 1.0)
+    subsequent_splits = ratios.iloc[::-1].cumprod().iloc[::-1].shift(-1, fill_value=1.0)
+    return prices * subsequent_splits

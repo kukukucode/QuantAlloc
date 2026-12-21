@@ -13,7 +13,11 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from src.dashboard_settings import DashboardSettings
-from src.data_provider import fetch_liquidity_history, fetch_prices
+from src.data_provider import (
+    fetch_liquidity_history,
+    fetch_prices,
+    fetch_valuation_closes,
+)
 from src.execution import (
     IMPACT_COEFFICIENT,
     LIQUIDITY_WINDOW,
@@ -22,7 +26,7 @@ from src.execution import (
     order_fractions,
     replay_with_impact,
 )
-from src.fund_data import FUND_NAMES, fetch_fund_prices, search_funds
+from src.fund_data import FUND_NAMES, fetch_fund_nav, fetch_fund_prices, search_funds
 from src.metrics import (
     annualized_volatility,
     cagr,
@@ -63,6 +67,8 @@ BenchmarkId = Literal["topix", "sp500", "nikkei225", "all_country", "mixed"]
 MAX_TICKERS = 15
 MIN_ANNUALIZED_OBSERVATIONS = 126
 USDJPY_TICKER = "JPY=X"
+HOLDINGS_QUOTE_LOOKBACK_DAYS = 14
+HOLDINGS_SCENARIO_LOOKBACK_DAYS = 3 * 365
 
 
 class MarketConfig(BaseModel):
@@ -152,6 +158,17 @@ class ScenarioRequest(BaseModel):
     cash_flows: ScenarioCashFlows | None = None
 
 
+class HoldingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    valuation_date: date
+    market: MarketId
+    positions: dict[str, Annotated[FiniteFloat, Field(gt=0)]] = Field(
+        min_length=1, max_length=MAX_TICKERS
+    )
+    scenario_months: Literal[3, 6, 12] | None = None
+
+
 class AnalysisRequest(DateRange):
     model_config = ConfigDict(extra="forbid")
 
@@ -235,6 +252,31 @@ class ScenarioComparison(BaseModel):
     value_unit: Literal["return", "capital_multiple"] = "return"
 
 
+class HoldingValue(BaseModel):
+    ticker: str
+    quantity: FiniteFloat
+    price: FiniteFloat
+    price_date: date
+    price_currency: Literal["JPY", "USD"]
+    price_unit: int
+    value: FiniteFloat
+    weight: FiniteFloat
+
+
+class FxQuote(BaseModel):
+    date: date
+    usd_jpy: FiniteFloat
+
+
+class HoldingsResponse(BaseModel):
+    valuation_date: date
+    currency: str
+    total_value: FiniteFloat
+    positions: list[HoldingValue]
+    fx: FxQuote | None = None
+    scenario: ScenarioComparison | None = None
+
+
 class AnalysisResponse(BaseModel):
     requested: AnalysisRequest
     applied_strategy: str
@@ -264,24 +306,23 @@ class InstrumentSearchResult(BaseModel):
 
 
 def _scenario_comparison(
-    result: WebAnalysis,
+    asset_returns: pd.DataFrame,
+    weights: pd.Series | None,
     request: ScenarioRequest,
-    benchmark: BenchmarkId,
     periods_per_year: int,
+    benchmark_returns: pd.Series | None = None,
 ) -> ScenarioComparison:
-    weights = result.backtest.ending_weights
     if weights is None:
         return ScenarioComparison(
             unavailable_reason="試算に必要な期末配分がありません。"
         )
     weights = weights[weights > 0]
-    complete = result.asset_returns.loc[:, weights.index].dropna()
+    complete = asset_returns.loc[:, weights.index].dropna()
     if len(complete) < MIN_ANNUALIZED_OBSERVATIONS:
         return ScenarioComparison(
             unavailable_reason=f"将来シナリオには全保有銘柄の共通履歴が{MIN_ANNUALIZED_OBSERVATIONS}評価日以上必要です。"
         )
-    benchmarks = result.returns.loc[complete.index, benchmark]
-    if (complete <= -1).any().any() or (benchmarks <= -1).any():
+    if (complete <= -1).any().any():
         return ScenarioComparison(
             unavailable_reason="将来シナリオを計算できる価格履歴がありません。"
         )
@@ -320,14 +361,19 @@ def _scenario_comparison(
         baseline=baseline,
         value_unit="capital_multiple" if cash_flows is not None else "return",
     )
-    if request.adjustment is not None:
+    if request.adjustment is not None and benchmark_returns is not None:
         step = request.adjustment
-        adjusted = adjust_period(
-            log_returns,
-            np.log1p(benchmarks),
-            step.ticker,
-            pd.Timestamp(step.start_date),
-            pd.Timestamp(step.end_date),
+        benchmark = benchmark_returns.loc[complete.index]
+        adjusted = (
+            adjust_period(
+                log_returns,
+                np.log1p(benchmark),
+                step.ticker,
+                pd.Timestamp(step.start_date),
+                pd.Timestamp(step.end_date),
+            )
+            if (benchmark > -1).all()
+            else None
         )
         if adjusted is not None:
             try:
@@ -349,21 +395,21 @@ def _finite_or_none(value: float) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[str]:
-    if request.tickers is None:
-        return list(market.default_tickers)
+def _normalize_tickers(tickers: list[str] | None, market: MarketId) -> list[str]:
+    if tickers is None:
+        return list(MARKETS[market].default_tickers)
 
-    tickers = []
-    for value in request.tickers:
+    normalized = []
+    for value in tickers:
         ticker = value.strip().upper()
         if ticker.startswith("FUND:"):
-            if request.market == "us" or ticker not in FUND_NAMES:
+            if market == "us" or ticker not in FUND_NAMES:
                 raise HTTPException(422, "対応している国内投資信託を指定してください。")
-            tickers.append(ticker)
+            normalized.append(ticker)
             continue
         jp_code = ticker.removesuffix(".T")
-        if request.market == "jp" or (
-            request.market == "mixed"
+        if market == "jp" or (
+            market == "mixed"
             and (ticker.endswith(".T") or JP_TICKER.fullmatch(jp_code))
         ):
             if not JP_TICKER.fullmatch(jp_code):
@@ -377,28 +423,31 @@ def _normalize_tickers(request: AnalysisRequest, market: MarketConfig) -> list[s
                 raise HTTPException(
                     422, "米国株はAAPLやBRK-Bの形式で入力してください。"
                 )
-        tickers.append(ticker)
+        normalized.append(ticker)
 
-    if len(set(tickers)) != len(tickers):
+    if len(set(normalized)) != len(normalized):
         raise HTTPException(422, "重複している銘柄を削除してください。")
-    if (
-        request.market == "mixed"
-        and len({_is_yen_asset(ticker) for ticker in tickers}) != 2
-    ):
+    if market == "mixed" and len({_is_yen_asset(ticker) for ticker in normalized}) != 2:
         raise HTTPException(
             422, "日米混合では日本株と米国株をそれぞれ1銘柄以上選択してください。"
         )
-    return tickers
+    return normalized
 
 
 def _combine_prices(
-    prices: pd.DataFrame, tickers: list[str], start: str, end: str
+    prices: pd.DataFrame,
+    tickers: list[str],
+    start: str,
+    end: str,
+    *,
+    valuation: bool = False,
 ) -> pd.DataFrame:
+    load_fund = fetch_fund_nav if valuation else fetch_fund_prices
     funds = []
     for symbol in tickers:
         if symbol in FUND_NAMES:
             try:
-                funds.append(fetch_fund_prices(symbol, start, end))
+                funds.append(load_fund(symbol, start, end))
             except (ValueError, RuntimeError, OSError) as exc:
                 logger.warning("NAV retrieval failed for %s: %s", symbol, exc)
     if funds:
@@ -632,6 +681,145 @@ async def search_instruments(
     return InstrumentSearchResult(matches=matches, unavailable_markets=unavailable)
 
 
+def _holdings_scenario(
+    valuation_date: date,
+    symbols: list[str],
+    market: MarketId,
+    weights: pd.Series,
+    months: Literal[3, 6, 12],
+) -> ScenarioComparison:
+    start = date.fromordinal(
+        max(1, valuation_date.toordinal() - HOLDINGS_SCENARIO_LOOKBACK_DAYS)
+    ).isoformat()
+    end = (valuation_date + timedelta(days=1)).isoformat()
+    listed = [symbol for symbol in symbols if symbol not in FUND_NAMES]
+    if market == "mixed":
+        listed.append(USDJPY_TICKER)
+    try:
+        prices = (
+            fetch_prices(listed, start, end, fill_missing=False)
+            if listed
+            else pd.DataFrame()
+        )
+        prices = _combine_prices(
+            prices, list(dict.fromkeys([*listed, *symbols])), start, end
+        )
+    except (ValueError, RuntimeError, OSError):
+        return ScenarioComparison(
+            unavailable_reason="将来シナリオに必要な価格履歴を取得できませんでした。"
+        )
+
+    # Keep a single calendar across the holdings and convert the sampled USD
+    # returns with the same historical exchange rates for all US positions.
+    prices = prices.loc[start : str(valuation_date)]
+    prices = prices.where(np.isfinite(prices) & (prices > 0))
+    if market == "mixed":
+        usd = [symbol for symbol in symbols if not _is_yen_asset(symbol)]
+        prices[usd] = prices[usd].mul(prices[USDJPY_TICKER], axis=0)
+    values = prices[symbols].dropna()
+    returns = values.pct_change(fill_method=None).dropna()
+    periods_per_year = 252
+    if len(returns) >= MIN_ANNUALIZED_OBSERVATIONS:
+        span = (returns.index[-1] - returns.index[0]).days
+        periods_per_year = max(1, round((len(returns) - 1) * 365.25 / span))
+    return _scenario_comparison(
+        returns, weights, ScenarioRequest(months=months), periods_per_year
+    )
+
+
+@app.post("/api/holdings")
+def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
+    """Value the entered positions as of the requested date."""
+    today = date.today()
+    as_of = request.valuation_date
+    if as_of > today:
+        raise HTTPException(422, "評価日は今日以前にしてください。")
+    symbols = _normalize_tickers(list(request.positions), request.market)
+    start = date.fromordinal(
+        max(1, as_of.toordinal() - HOLDINGS_QUOTE_LOOKBACK_DAYS)
+    ).isoformat()
+    end = (as_of + timedelta(days=1)).isoformat()
+    listed = [symbol for symbol in symbols if symbol not in FUND_NAMES]
+    if request.market == "mixed":
+        listed.append(USDJPY_TICKER)
+    try:
+        prices = (
+            fetch_valuation_closes(
+                listed, start, (today + timedelta(days=1)).isoformat()
+            )
+            if listed
+            else pd.DataFrame()
+        )
+        quote_symbols = list(dict.fromkeys([*symbols, *listed]))
+        prices = _combine_prices(prices, quote_symbols, start, end, valuation=True)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(502, "評価額に必要な価格を取得できませんでした。") from exc
+
+    prices = prices.loc[start : str(as_of)]
+    prices = prices.where(np.isfinite(prices) & (prices > 0))
+    missing = [symbol for symbol in quote_symbols if prices[symbol].dropna().empty]
+    if missing:
+        names = "、".join(
+            "USD/JPY" if symbol == USDJPY_TICKER else symbol for symbol in missing
+        )
+        raise HTTPException(
+            422,
+            f"指定日までの直近{HOLDINGS_QUOTE_LOOKBACK_DAYS}日間に有効な価格がありません。対象: {names}",
+        )
+
+    fx = None
+    if request.market == "mixed":
+        rates = prices[USDJPY_TICKER].dropna()
+        fx = FxQuote(date=rates.index[-1].date(), usd_jpy=rates.iloc[-1])
+    holdings = []
+    for symbol, quantity in zip(symbols, request.positions.values()):
+        series = prices[symbol].dropna()
+        price = float(series.iloc[-1])
+        unit = 10000 if symbol in FUND_NAMES else 1
+        currency = "JPY" if _is_yen_asset(symbol) else "USD"
+        rate = fx.usd_jpy if fx is not None and currency == "USD" else 1.0
+        value = quantity * (price / unit) * rate
+        if not math.isfinite(value) or value <= 0:
+            raise HTTPException(422, f"{symbol} の保有数量で評価額を計算できません。")
+        holdings.append(
+            HoldingValue(
+                ticker=symbol,
+                quantity=quantity,
+                price=price,
+                price_date=series.index[-1].date(),
+                price_currency=currency,
+                price_unit=unit,
+                value=value,
+                weight=0.0,
+            )
+        )
+    total = sum(position.value for position in holdings)
+    if not math.isfinite(total):
+        raise HTTPException(
+            422, "評価額の合計を計算できません。保有数量を確認してください。"
+        )
+    weights = pd.Series(
+        {position.ticker: position.value / total for position in holdings}
+    )
+    for position in holdings:
+        position.weight = weights.loc[position.ticker]
+
+    return HoldingsResponse(
+        valuation_date=as_of,
+        currency=MARKETS[request.market].currency,
+        total_value=total,
+        positions=holdings,
+        fx=fx,
+        scenario=(
+            _holdings_scenario(
+                as_of, symbols, request.market, weights, request.scenario_months
+            )
+            if request.scenario_months is not None
+            else None
+        ),
+    )
+
+
 @app.post("/api/analysis")
 def analyze(request: AnalysisRequest) -> AnalysisResponse:
     """Analyze the selected market and portfolio over inclusive dates."""
@@ -641,7 +829,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         raise HTTPException(422, "終了日は開始日以降かつ今日以前にしてください。")
 
     market = MARKETS[request.market]
-    tickers = _normalize_tickers(request, market)
+    tickers = _normalize_tickers(request.tickers, request.market)
     scenario_request = request.scenario
     if scenario_request is not None and scenario_request.adjustment is not None:
         adjustment = scenario_request.adjustment
@@ -782,7 +970,13 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         benchmarks=comparisons,
         execution=execution,
         scenario=(
-            _scenario_comparison(result, scenario_request, primary.id, periods_per_year)
+            _scenario_comparison(
+                result.asset_returns,
+                ending_weights,
+                scenario_request,
+                periods_per_year,
+                result.returns[primary.id],
+            )
             if scenario_request is not None
             else None
         ),
