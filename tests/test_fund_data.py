@@ -18,5 +18,7 @@ def test_nav_parser_uses_reinvested_history_and_exclusive_end(monkeypatch):
         values = fund_data.fetch_fund_prices("FUND:253425", "2024-01-04", "2024-01-08")
         assert list(values.index.date) == [date(2024, 1, 4), date(2024, 1, 5)]
         assert values.tolist() == [10100.0, 10200.0]
+        nav = fund_data.fetch_fund_nav("FUND:253425", "2024-01-04", "2024-01-08")
+        assert nav.tolist() == [10000.0, 9000.0]
     finally:
         fund_data._nav_history.cache_clear()

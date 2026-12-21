@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { SymbolMatch } from './api'
 
 const colors = [
@@ -15,6 +16,7 @@ export default function AllocationChart({ weights, date, selected }: {
   date: string
   selected: SymbolMatch[]
 }) {
+  const title = useId()
   const entries = Object.entries(weights)
     .filter(([, weight]) => weight > 0)
     .sort((left, right) => right[1] - left[1])
@@ -34,9 +36,9 @@ export default function AllocationChart({ weights, date, selected }: {
   })
 
   return (
-    <section className="allocation-card" aria-labelledby="allocation-title">
-      <h3 id="allocation-title">ポートフォリオ配分</h3>
-      <p className="muted"><time dateTime={date}>{date}</time> 評価終了時点の配分</p>
+    <section className="allocation-card" aria-labelledby={title}>
+      <h3 id={title}>ポートフォリオ配分</h3>
+      <p className="muted"><time dateTime={date}>{date}</time> 時点の配分</p>
       <div className="allocation-content">
         <div
           className="allocation-donut"

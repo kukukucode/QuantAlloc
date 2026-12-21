@@ -3,11 +3,11 @@ import { createRoot } from 'react-dom/client'
 import {
   analyze,
   fetchConfig,
+  marketForSelection,
   type AnalysisConfig,
   type AnalysisRequest,
   type AnalysisResponse,
   type BenchmarkId,
-  type MarketId,
   type PerformanceRow,
   type ScenarioAdjustment,
   type SymbolMatch,
@@ -18,6 +18,7 @@ import LoadingSkeleton from './LoadingSkeleton'
 import ExecutionSummary from './ExecutionSummary'
 import AllocationChart from './AllocationChart'
 import PortfolioScenarios from './PortfolioScenarios'
+import HoldingsWorkspace from './HoldingsWorkspace'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/noto-sans-jp'
 import './styles.css'
@@ -45,19 +46,16 @@ type AnalysisForm = Omit<AnalysisRequest, 'market' | 'tickers' | 'impact_initial
   scenarioAmounts: Record<string, { initial: string; monthly: string }>
 }
 type AnalysisPage = 'portfolio' | 'stock'
+type Page = AnalysisPage | 'holdings'
 const pages = {
   portfolio: { title: 'ポートフォリオ分析', description: '日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。' },
   stock: { title: '個別銘柄分析', description: '日本株・米国株から1銘柄を選び、保有した場合の過去成績をベンチマークと比較します。' },
-} satisfies Record<AnalysisPage, { title: string; description: string }>
+  holdings: { title: '保有資産', description: '保有銘柄と数量から評価額と配分を確認し、将来の資産額を試算します。' },
+} satisfies Record<Page, { title: string; description: string }>
 
-function currentPage(): AnalysisPage {
-  return window.location.hash === '#stock' ? 'stock' : 'portfolio'
-}
-
-function marketForSelection(selected: SymbolMatch[]): MarketId {
-  const hasYen = selected.some(({ symbol }) => symbol.endsWith('.T') || symbol.startsWith('FUND:'))
-  const hasUsd = selected.some(({ symbol }) => !symbol.endsWith('.T') && !symbol.startsWith('FUND:'))
-  return hasUsd ? (hasYen ? 'mixed' : 'us') : 'jp'
+function currentPage(): Page {
+  const tab = window.location.hash.slice(1)
+  return tab === 'stock' || tab === 'holdings' ? tab : 'portfolio'
 }
 
 function formatMetric(row: PerformanceRow, key: (typeof metricColumns)[number]['key']) {
@@ -218,7 +216,8 @@ function Result({ result, selected, page, capital, investment }: {
         {(requested.benchmarks?.includes('all_country') || requested.tickers.some((symbol) => symbol.startsWith('FUND:'))) && '投資信託は分配金再投資ベースの基準価額で評価します。'}
       </p>
       {result.scenario && investment && (
-        <PortfolioScenarios result={result} investment={investment} />
+        <PortfolioScenarios scenario={result.scenario} currency={result.currency}
+          adjustment={requested.scenario?.adjustment} benchmarkLabel={result.benchmark_label} investment={investment} />
       )}
     </>
   )
@@ -532,7 +531,7 @@ function App() {
           QuantAlloc
         </div>
         <nav className="analysis-nav" aria-label="分析メニュー">
-          {(Object.keys(pages) as AnalysisPage[]).map((id) => (
+          {(Object.keys(pages) as Page[]).map((id) => (
             <a key={id} href={`#${id}`} aria-current={page === id ? 'page' : undefined}>{pages[id].title}</a>
           ))}
         </nav>
@@ -555,9 +554,9 @@ function App() {
             <section className="panel results"><h2>分析結果</h2><LoadingSkeleton area="results" /></section>
           </div>
         )}
-        {config && (Object.keys(pages) as AnalysisPage[]).map((id) => (
+        {config && (Object.keys(pages) as Page[]).map((id) => (
           <Activity key={id} mode={page === id ? 'visible' : 'hidden'}>
-            <AnalysisWorkspace page={id} config={config} />
+            {id === 'holdings' ? <HoldingsWorkspace config={config} /> : <AnalysisWorkspace page={id} config={config} />}
           </Activity>
         ))}
       </main>

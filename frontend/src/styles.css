@@ -650,6 +650,22 @@ tbody tr:first-child th {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+.holding-quantity label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.holdings-total {
+  margin: 16px 0 0;
+}
+.holdings-total dd {
+  margin: 6px 0 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.holdings-note {
+  margin-bottom: 16px;
+}
 .scenario-results h3 {
   margin: 0 0 8px;
 }
