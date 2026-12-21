@@ -1,11 +1,37 @@
 """Verify the valuation and scenario use the entered holdings."""
 
+from datetime import UTC, datetime
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from src import api, data_provider
 from tests.test_api import call_api
+
+
+def test_holdings_default_to_today_in_japan_and_use_the_previous_quote(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2024, 3, 1, 15, 5, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(api, "datetime", Clock)
+    prices = pd.DataFrame(
+        {"AAPL": [100.0, 200.0]}, index=pd.to_datetime(["2024-03-01", "2024-03-04"])
+    )
+    monkeypatch.setattr(api, "fetch_valuation_closes", lambda *args: prices)
+
+    config = call_api("GET", "/api/config")
+    assert config.json()["maximum_date"] == "2024-03-02"
+    response = call_api(
+        "POST", "/api/holdings", json={"market": "us", "positions": {"AAPL": 2}}
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["valuation_date"] == "2024-03-02"
+    assert result["positions"][0]["price_date"] == "2024-03-01"
+    assert result["total_value"] == 200
 
 
 def test_valuation_closes_restore_the_share_quantity_basis(monkeypatch):

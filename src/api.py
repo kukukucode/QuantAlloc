@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 import numpy as np
@@ -69,6 +69,7 @@ MIN_ANNUALIZED_OBSERVATIONS = 126
 USDJPY_TICKER = "JPY=X"
 HOLDINGS_QUOTE_LOOKBACK_DAYS = 14
 HOLDINGS_SCENARIO_LOOKBACK_DAYS = 3 * 365
+JAPAN_TIME = timezone(timedelta(hours=9), "JST")
 
 
 class MarketConfig(BaseModel):
@@ -161,7 +162,7 @@ class ScenarioRequest(BaseModel):
 class HoldingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    valuation_date: date
+    valuation_date: date | None = None
     market: MarketId
     positions: dict[str, Annotated[FiniteFloat, Field(gt=0)]] = Field(
         min_length=1, max_length=MAX_TICKERS
@@ -389,6 +390,10 @@ def _scenario_comparison(
 
 def _is_yen_asset(symbol: str) -> bool:
     return symbol.endswith(".T") or symbol in FUND_NAMES
+
+
+def _today_in_japan() -> date:
+    return datetime.now(JAPAN_TIME).date()
 
 
 def _finite_or_none(value: float) -> float | None:
@@ -635,7 +640,7 @@ def configuration() -> AnalysisConfig:
         estimation_window=settings.estimation_window,
         holding_period=settings.holding_period,
         transaction_cost_bps=round(settings.transaction_cost_rate * 10_000),
-        maximum_date=date.today(),
+        maximum_date=_today_in_japan(),
     )
 
 
@@ -730,8 +735,8 @@ def _holdings_scenario(
 @app.post("/api/holdings")
 def analyze_holdings(request: HoldingsRequest) -> HoldingsResponse:
     """Value the entered positions as of the requested date."""
-    today = date.today()
-    as_of = request.valuation_date
+    today = _today_in_japan()
+    as_of = request.valuation_date or today
     if as_of > today:
         raise HTTPException(422, "評価日は今日以前にしてください。")
     symbols = _normalize_tickers(list(request.positions), request.market)
@@ -825,7 +830,7 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
     """Analyze the selected market and portfolio over inclusive dates."""
     if request.strategy not in ANALYSIS_STRATEGY_LABELS:
         raise HTTPException(422, "選択できる戦略を指定してください。")
-    if not request.start_date <= request.end_date <= date.today():
+    if not request.start_date <= request.end_date <= _today_in_japan():
         raise HTTPException(422, "終了日は開始日以降かつ今日以前にしてください。")
 
     market = MARKETS[request.market]

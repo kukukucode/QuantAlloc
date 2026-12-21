@@ -16,7 +16,7 @@ export type ScenarioComparison = {
 }
 
 export type HoldingsRequest = {
-  valuation_date: string
+  valuation_date?: string
   market: MarketId
   positions: Record<string, number>
   scenario_months: 3 | 6 | 12 | null

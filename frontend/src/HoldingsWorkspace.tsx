@@ -17,6 +17,7 @@ function HoldingsResults({ result, selected }: {
   const money = new Intl.NumberFormat('ja-JP', { style: 'currency', currency })
   const names = new Map(selected.map(({ symbol, name }) => [symbol, name]))
   const weights = Object.fromEntries(positions.map(({ ticker, weight }) => [ticker, weight]))
+  const earlierQuote = positions.some(({ price_date }) => price_date < valuation_date)
 
   return (
     <>
@@ -24,7 +25,9 @@ function HoldingsResults({ result, selected }: {
         <div><dt>{valuation_date} の評価額合計</dt><dd>{money.format(total_value)}</dd></div>
       </dl>
       <p className="muted holdings-note">
-        指定日までの直近の日足・基準価額で評価しています。休場などで指定日の価格がない銘柄は、表に記載した日付の価格を使います。
+        {earlierQuote
+          ? '土日・休場などで評価日の価格がない銘柄は、表に示した直近の日足・基準価額を使っています。'
+          : '評価日の日足・基準価額で評価しています。'}
         {fx && ` 米ドル建て資産は ${fx.date} の 1 USD = ${number.format(fx.usd_jpy)} JPY で円換算しています。`}
       </p>
       <AllocationChart weights={weights} date={valuation_date} selected={selected} />
@@ -69,6 +72,7 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
   const [selected, setSelected] = useState<SymbolMatch[]>([])
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [day, setDay] = useState(config.maximum_date)
+  const [dateMode, setDateMode] = useState<'today' | 'selected'>('today')
   const [months, setMonths] = useState<HoldingsRequest['scenario_months']>(12)
   const [result, setResult] = useState<HoldingsResponse | null>(null)
   const [busy, setBusy] = useState(false)
@@ -91,7 +95,8 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
     setBusy(true)
     try {
       setResult(await analyzeHoldings({
-        valuation_date: day, market: marketForSelection(selected),
+        valuation_date: dateMode === 'selected' ? day : undefined,
+        market: marketForSelection(selected),
         positions: Object.fromEntries(entries), scenario_months: months,
       }))
     } catch (reason) {
@@ -122,9 +127,21 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
                   }} />
               </div>
             ))}
-            <label htmlFor="holdings-date">評価日</label>
-            <input id="holdings-date" type="date" required value={day} max={config.maximum_date}
-              onInput={(event) => { setDay(event.currentTarget.value); clearResult() }} />
+            <label htmlFor="holdings-date-mode">評価日</label>
+            <select id="holdings-date-mode" value={dateMode} onChange={(event) => {
+              setDateMode(event.currentTarget.value === 'selected' ? 'selected' : 'today')
+              clearResult()
+            }}>
+              <option value="today">今日（日本時間）</option>
+              <option value="selected">日付を指定</option>
+            </select>
+            {dateMode === 'selected' && (
+              <>
+                <label htmlFor="holdings-date">指定日</label>
+                <input id="holdings-date" type="date" required value={day} max={config.maximum_date}
+                  onInput={(event) => { setDay(event.currentTarget.value); clearResult() }} />
+              </>
+            )}
             <label htmlFor="holdings-scenario">将来シナリオ</label>
             <select id="holdings-scenario" value={months ?? ''} onChange={(event) => {
               setMonths((Number(event.currentTarget.value) || null) as HoldingsRequest['scenario_months'])
@@ -143,7 +160,7 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
         <h2 id="holdings-results">保有資産の評価</h2>
         {busy && <LoadingSkeleton area="results" />}
         {error && <p className="error" role="alert">{error}</p>}
-        {!result && !busy && !error && <p className="empty">銘柄・保有数量・評価日を入力してください。</p>}
+        {!result && !busy && !error && <p className="empty">銘柄と保有数量を入力してください。</p>}
         {result && <HoldingsResults result={result} selected={selected} />}
       </section>
     </div>
