@@ -115,7 +115,7 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
 
   function applyPaste() {
     try {
-      const { positions: pasted, unread } = parseHoldingsPaste(pasteText, config.fund_names)
+      const { positions: pasted, unread } = parseHoldingsPaste(pasteText, config.fund_names, config.fund_aliases)
       if (!pasted.size) throw new Error('銘柄コードと保有数量を読み取れませんでした。')
       const existing = new Set(selected.map(({ symbol }) => symbol))
       const added = [...pasted.keys()].filter((symbol) => !existing.has(symbol))

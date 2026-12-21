@@ -1,5 +1,6 @@
 """Search supported Japanese mutual funds and load their yen NAV history."""
 
+import re
 from datetime import date
 from functools import lru_cache
 from io import BytesIO
@@ -8,38 +9,37 @@ from xml.etree import ElementTree
 
 import pandas as pd
 
+from src.fund_catalog import FUND_ALIASES, FUND_NAMES, FUNDS, Fund
 from src.symbol_search import SymbolMatch, normalize_symbol_query
 
-FUND_NAMES = {
-    "FUND:253425": "eMAXIS Slim 全世界株式（オール・カントリー）",
-    "FUND:253266": "eMAXIS Slim 米国株式（S&P500）",
-    "FUND:252653": "eMAXIS Slim 先進国株式インデックス（除く日本）",
-    "FUND:252634": "eMAXIS Slim 国内株式（TOPIX）",
-    "FUND:252760": "eMAXIS Slim バランス（8資産均等型）",
-    "FUND:29314233": "ニッセイSOX指数インデックスファンド（米国半導体株）",
-    "FUND:8931224C": "SBI・S・米国高配当株式ファンド（年4回決算型）",
-}
-FUND_ALIASES = {
-    "FUND:253425": ("オルカン", "all country", "0331418A"),
-    "FUND:253266": ("SP500", "S&P 500", "03311187"),
-    "FUND:29314233": ("ニッセイSOX", "米国半導体"),
-    "FUND:8931224C": ("SBI SCHD", "年4回決算型"),
-}
 NAV_URL = "https://www.am.mufg.jp/fund_file/setteirai/"
 NAV_COLUMN = "基準価額(円)"
 REINVESTED_NAV_COLUMN = "基準価額(分配金再投資)(円)"
-NISSEI_SOX_URL = "https://www.nam.co.jp/fundinfo/data/csv.php?fund_code=122309"
-SBI_DIVIDEND_URL = "https://apl.wealthadvisor.jp/xml/chart/funddata/2024122003.xml"
+NISSEI_URL = "https://www.nam.co.jp/fundinfo/data/csv.php?fund_code="
+RAKUTEN_URL = "https://www.rakuten-toushin.co.jp/assets/csv/chart_"
+WEALTHADVISOR_URL = "https://apl.wealthadvisor.jp/xml/chart/funddata/"
+_SEARCH_SEPARATORS = re.compile(r"[\s・&\-:]+")
+
+
+def _search_key(value: str) -> str:
+    value = normalize_symbol_query(value).replace("イーマクシス", "emaxis")
+    return _SEARCH_SEPARATORS.sub("", value)
+
+
+_SEARCH_TERMS = {
+    symbol: tuple(_search_key(term) for term in (symbol, name, *FUND_ALIASES[symbol]))
+    for symbol, name in FUND_NAMES.items()
+}
 
 
 def search_funds(query: str) -> list[SymbolMatch]:
+    key = _search_key(query)
+    if not key:
+        return []
     return [
         SymbolMatch(symbol, name)
         for symbol, name in FUND_NAMES.items()
-        if any(
-            query in normalize_symbol_query(term)
-            for term in (symbol, name, "イーマクシス", *FUND_ALIASES.get(symbol, ()))
-        )
+        if any(key in term for term in _SEARCH_TERMS[symbol])
     ]
 
 
@@ -51,9 +51,10 @@ def _read_nav_data(url: str) -> bytes:
     return payload
 
 
-def _sbi_dividend_nav() -> pd.DataFrame:
+def _wealthadvisor_nav(nav_id: str) -> pd.DataFrame:
+    payload = _read_nav_data(f"{WEALTHADVISOR_URL}{nav_id}.xml")
     try:
-        tree = ElementTree.fromstring(_read_nav_data(SBI_DIVIDEND_URL).decode("cp932"))
+        tree = ElementTree.fromstring(payload.decode("cp932"))
     except ElementTree.ParseError as exc:
         raise ValueError("fund NAV document is invalid") from exc
     records = [
@@ -66,7 +67,8 @@ def _sbi_dividend_nav() -> pd.DataFrame:
         if day.get("price")
     ]
     history = pd.DataFrame(records, columns=["基準日", NAV_COLUMN, "factor"])
-    # The published factor includes distributions on the relevant NAV dates.
+    history = history.sort_values("基準日")
+    # The provider publishes a reinvested daily growth factor on each quote date.
     daily_factors = pd.to_numeric(history.pop("factor"), errors="coerce")
     if daily_factors.empty or not daily_factors.gt(0).all():
         raise ValueError("fund total return history is incomplete")
@@ -74,11 +76,10 @@ def _sbi_dividend_nav() -> pd.DataFrame:
     return history
 
 
-@lru_cache(maxsize=len(FUND_NAMES))
-def _nav_history(symbol: str, as_of: date) -> pd.DataFrame:
-    if symbol == "FUND:29314233":
+def _load_fund_history(fund: Fund) -> pd.DataFrame:
+    if fund.source == "nissei":
         history = pd.read_csv(
-            BytesIO(_read_nav_data(NISSEI_SOX_URL)), encoding="cp932"
+            BytesIO(_read_nav_data(f"{NISSEI_URL}{fund.nav_id}")), encoding="cp932"
         ).rename(
             columns={
                 "日付": "基準日",
@@ -89,18 +90,28 @@ def _nav_history(symbol: str, as_of: date) -> pd.DataFrame:
         history["基準日"] = (
             history["基準日"].str.replace(r"[年月]", "/", regex=True).str.rstrip("日")
         )
-    elif symbol == "FUND:8931224C":
-        history = _sbi_dividend_nav()
-    else:
-        code = symbol.removeprefix("FUND:")
-        history = pd.read_csv(
-            BytesIO(_read_nav_data(f"{NAV_URL}{code}.csv")),
+        return history
+    if fund.source == "rakuten":
+        return pd.read_csv(
+            BytesIO(_read_nav_data(f"{RAKUTEN_URL}{fund.nav_id}.csv")),
             encoding="cp932",
-            skiprows=1,
+        ).rename(
+            columns={"分配金再投資基準価額(円)": REINVESTED_NAV_COLUMN},
         )
+    if fund.source == "wealthadvisor":
+        return _wealthadvisor_nav(fund.nav_id)
+    return pd.read_csv(
+        BytesIO(_read_nav_data(f"{NAV_URL}{fund.nav_id}.csv")),
+        encoding="cp932",
+        skiprows=1,
+    )
 
+
+@lru_cache(maxsize=len(FUND_NAMES))
+def _nav_history(symbol: str, as_of: date) -> pd.DataFrame:
+    history = _load_fund_history(FUNDS[symbol])
     history.columns = [normalize_symbol_query(header) for header in history]
-    if not {"基準日", REINVESTED_NAV_COLUMN}.issubset(history):
+    if not {"基準日", NAV_COLUMN, REINVESTED_NAV_COLUMN}.issubset(history):
         raise ValueError("fund NAV file has unexpected columns")
     index = pd.DatetimeIndex(
         pd.to_datetime(history["基準日"], format="%Y/%m/%d", errors="coerce")
@@ -110,7 +121,7 @@ def _nav_history(symbol: str, as_of: date) -> pd.DataFrame:
     )
     nav.index = index
     nav = nav.loc[nav.index.notna() & ~nav.index.duplicated(keep="last")].sort_index()
-    if nav.empty or not nav[REINVESTED_NAV_COLUMN].gt(0).any():
+    if nav.empty or not nav.gt(0).any().all():
         raise ValueError("fund NAV history is empty")
     return nav.where(nav.gt(0))
 

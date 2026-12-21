@@ -26,7 +26,8 @@ from src.execution import (
     order_fractions,
     replay_with_impact,
 )
-from src.fund_data import FUND_NAMES, fetch_fund_nav, fetch_fund_prices, search_funds
+from src.fund_catalog import FUND_ALIASES, FUND_NAMES
+from src.fund_data import fetch_fund_nav, fetch_fund_prices, search_funds
 from src.metrics import (
     annualized_volatility,
     cagr,
@@ -205,6 +206,7 @@ class AnalysisConfig(BaseModel):
     max_tickers: int
     max_holdings_tickers: int
     fund_names: dict[str, str]
+    fund_aliases: dict[str, tuple[str, ...]]
     estimation_window: int
     holding_period: int
     transaction_cost_bps: int
@@ -474,7 +476,9 @@ def _combine_prices(
             except (ValueError, RuntimeError, OSError) as exc:
                 logger.warning("NAV retrieval failed for %s: %s", symbol, exc)
     if funds:
-        prices = pd.concat([prices, *funds], axis=1).sort_index()
+        # A default empty frame can coerce different NAV dates to an object index.
+        histories = [prices, *funds] if len(prices.index) else funds
+        prices = pd.concat(histories, axis=1).sort_index()
     return prices.reindex(columns=tickers)
 
 
@@ -657,6 +661,7 @@ def configuration() -> AnalysisConfig:
         max_tickers=MAX_TICKERS,
         max_holdings_tickers=MAX_HOLDINGS_TICKERS,
         fund_names=FUND_NAMES,
+        fund_aliases=FUND_ALIASES,
         estimation_window=settings.estimation_window,
         holding_period=settings.holding_period,
         transaction_cost_bps=round(settings.transaction_cost_rate * 10_000),

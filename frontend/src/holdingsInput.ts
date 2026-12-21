@@ -24,7 +24,11 @@ function exchangeSymbol(line: string) {
 }
 
 function fundNameKey(name: string) {
-  return name.normalize('NFKC').toUpperCase().replace(/<[^>]+>|\s/g, '').replace(/積立設定中$/, '')
+  return name.normalize('NFKC').toUpperCase()
+    .replace(/<(H[無有])>/g, '($1)')
+    .replace(/<[^>]+>|〈購入・換金手数料なし〉|【購入・換金手数料なし】/g, '')
+    .replace(/[\s・-]/g, '')
+    .replace(/積立設定中$/, '')
 }
 
 function readQuantity(value: string): string | undefined {
@@ -122,9 +126,22 @@ function readBrokerageTable(lines: string[], funds: Map<string, { symbol: string
   return { holdings, unread }
 }
 
-export function parseHoldingsPaste(text: string, fundNames: Record<string, string>) {
+export function parseHoldingsPaste(
+  text: string,
+  fundNames: Record<string, string>,
+  fundAliases: Record<string, string[]> = {},
+) {
   const lines = text.normalize('NFKC').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-  const funds = new Map(Object.entries(fundNames).map(([symbol, name]) => [fundNameKey(name), { symbol, name }]))
+  const funds = new Map<string, { symbol: string; name: string }>()
+  const fundCodes = new Map<string, string>()
+  for (const [symbol, name] of Object.entries(fundNames)) {
+    const fund = { symbol, name }
+    fundCodes.set(symbol, symbol)
+    for (const alias of [name, ...(fundAliases[symbol] ?? [])]) {
+      funds.set(fundNameKey(alias), fund)
+      if (/^\d[A-Z0-9]{7}$/.test(alias)) fundCodes.set(`FUND:${alias}`, symbol)
+    }
+  }
   const isBrokerage = lines.some((line, index) =>
     Boolean(exchangeSymbol(line)) ||
     (Boolean(yenRow.exec(lines[index + 1] ?? '')) && (funds.has(fundNameKey(line)) || /(?:ファンド|インデックス|eMAXIS)/i.test(line))) ||
@@ -142,6 +159,15 @@ export function parseHoldingsPaste(text: string, fundNames: Record<string, strin
   }
   const positions = new Map<string, PastedHolding>()
   for (const holding of parsed.holdings) {
+    if (holding.symbol.startsWith('FUND:')) {
+      const symbol = fundCodes.get(holding.symbol)
+      if (!symbol) {
+        parsed.unread.push(holding.row)
+        continue
+      }
+      holding.symbol = symbol
+      holding.name = fundNames[symbol]
+    }
     const previous = positions.get(holding.symbol)
     if (previous?.yen && holding.yen) {
       previous.quantity = String(Number(previous.quantity) + Number(holding.quantity))
