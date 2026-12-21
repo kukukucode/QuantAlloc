@@ -478,7 +478,7 @@ def _combine_prices(
     if funds:
         # A default empty frame can coerce different NAV dates to an object index.
         histories = [prices, *funds] if len(prices.index) else funds
-        prices = pd.concat(histories, axis=1).sort_index()
+        prices = pd.concat(histories, axis=1, sort=True)
     return prices.reindex(columns=tickers)
 
 
