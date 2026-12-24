@@ -3,6 +3,8 @@
 import numpy as np
 import pandas as pd
 
+from src.validation import validate_periods_per_year
+
 
 def market_factor_exposure(
     returns: pd.DataFrame,
@@ -32,12 +34,7 @@ def market_factor_exposure(
         raise ValueError("returns columns must be unique")
     if not isinstance(benchmark, str) or benchmark not in returns.columns:
         raise ValueError("benchmark column is missing")
-    if (
-        isinstance(periods_per_year, bool)
-        or not isinstance(periods_per_year, int)
-        or periods_per_year <= 0
-    ):
-        raise ValueError("periods_per_year must be a positive integer")
+    validate_periods_per_year(periods_per_year)
 
     try:
         validated = returns.apply(pd.to_numeric, errors="raise").astype(float)
