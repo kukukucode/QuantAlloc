@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { analyzeHoldings, marketForSelection, type AnalysisConfig, type HoldingsRequest, type HoldingsResponse, type SymbolMatch } from './api'
 import AllocationChart from './AllocationChart'
 import LoadingSkeleton from './LoadingSkeleton'
 import PortfolioScenarios from './PortfolioScenarios'
 import SymbolPicker from './SymbolPicker'
 import { defaultQuantity, parseHoldingsPaste } from './holdingsInput'
+import { holdingsKey, inputError, readHoldings, storageError, type HoldingInput } from './holdingsStorage'
+import HoldingsHistory from './HoldingsHistory'
 
 const number = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 8 })
 const percent = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 2 })
@@ -27,9 +29,6 @@ function HoldingsResults({ result, selected, feeAdjustments }: {
 
   return (
     <>
-      <dl className="asset-summary holdings-total">
-        <div><dt>{valuation_date} の評価額合計</dt><dd>{money.format(total_value)}</dd></div>
-      </dl>
       <p className="muted holdings-note">
         {positions.some(({ price }) => price !== null) && (earlierQuote
           ? '土日・休場などで評価日の価格がない銘柄は、表に示した直近の日足・基準価額を使っています。'
@@ -90,27 +89,87 @@ function HoldingsResults({ result, selected, feeAdjustments }: {
 }
 
 export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }) {
-  const [selected, setSelected] = useState<SymbolMatch[]>([])
-  const [quantities, setQuantities] = useState<Record<string, string>>({})
-  const [valueInputs, setValueInputs] = useState<Record<string, boolean>>({})
-  const [cash, setCash] = useState('')
+  const [stored, setStored] = useState(() => readHoldings(config))
+  const [selected, setSelected] = useState<HoldingInput[]>(stored.saved?.positions ?? [])
+  const [cash, setCash] = useState(stored.saved?.cash ?? '')
+  const [saveMessage, setSaveMessage] = useState(stored.saved ? '保存した明細を復元しました。' : '')
+  const [saveError, setSaveError] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [pasteError, setPasteError] = useState('')
-  const [fundFees, setFundFees] = useState<Record<string, string>>({})
   const [day, setDay] = useState(config.maximum_date)
   const [dateMode, setDateMode] = useState<'today' | 'selected'>('today')
-  const [months, setMonths] = useState<HoldingsRequest['scenario_months']>(12)
+  const [months, setMonths] = useState<HoldingsRequest['scenario_months']>(stored.saved ? stored.saved.months : 12)
   const [result, setResult] = useState<HoldingsResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const draft = { positions: selected, cash, months }
   const funds = selected.filter(({ symbol }) => symbol.startsWith('FUND:'))
   const feeAdjustments = Object.fromEntries(funds
-    .map(({ symbol }) => [symbol, Number(fundFees[symbol] ?? '') / 100] as const)
+    .map(({ symbol, fee }) => [symbol, Number(fee) / 100] as const)
     .filter(([, change]) => change !== 0))
+
+  useEffect(() => {
+    function refresh(event: StorageEvent) {
+      if (event.key !== null && event.key !== holdingsKey) return
+      const latest = readHoldings(config)
+      setStored(latest)
+      setSaveMessage(latest.saved ? '別のタブで保存されました。「明細を復元」で反映できます。' : '')
+    }
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [config])
 
   function clearResult() {
     setResult(null)
     setError('')
+    setSaveMessage('')
+    setSaveError('')
+  }
+
+  function updateHolding(symbol: string, changes: Partial<Pick<HoldingInput, 'quantity' | 'fee'>>) {
+    setSelected((rows) => rows.map((row) => row.symbol === symbol ? { ...row, ...changes } : row))
+    clearResult()
+  }
+
+  function saveHoldings() {
+    const issue = inputError(draft)
+    setSaveError(issue)
+    setSaveMessage('')
+    if (issue) return
+    try {
+      localStorage.setItem(holdingsKey, JSON.stringify(draft))
+      setStored({ saved: draft, error: '' })
+      setSaveMessage('明細をこのブラウザに保存しました。')
+    } catch {
+      setSaveError(storageError)
+    }
+  }
+
+  function restoreHoldings() {
+    const latest = readHoldings(config)
+    setStored(latest)
+    if (!latest.saved) {
+      setSaveMessage(latest.error ? '' : '保存した明細がありません。')
+      return
+    }
+    setSelected(latest.saved.positions)
+    setCash(latest.saved.cash)
+    setMonths(latest.saved.months)
+    clearResult()
+    setSaveMessage('保存した明細を復元しました。')
+  }
+
+  function forgetHoldings() {
+    if (!window.confirm('このブラウザに保存した明細を削除しますか？ 入力欄と評価記録は残ります。')) return
+    try {
+      localStorage.removeItem(holdingsKey)
+      setStored({ saved: null, error: '' })
+      setSaveError('')
+      setSaveMessage('保存した明細を削除しました。')
+    } catch {
+      setStored({ ...stored, error: storageError })
+      setSaveMessage('')
+    }
   }
 
   function applyPaste() {
@@ -122,21 +181,18 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
       if (selected.length + added.length > config.max_holdings_tickers) {
         throw new Error(`保有銘柄は${config.max_holdings_tickers}件まで入力できます。`)
       }
-      setSelected([...selected, ...added.map((symbol) => ({ symbol, name: pasted.get(symbol)?.name || symbol }))])
-      setQuantities((current) => {
-        const next = { ...current }
-        for (const { symbol, quantity } of pasted.values()) {
-          next[symbol] = quantity || (current[symbol] ?? defaultQuantity(symbol))
-        }
-        return next
-      })
-      setValueInputs((current) => {
-        const next = { ...current }
-        for (const { symbol, quantity, yen } of pasted.values()) {
-          if (quantity) next[symbol] = Boolean(yen)
-        }
-        return next
-      })
+      const rows = new Map(selected.map((row) => [row.symbol, row]))
+      for (const { symbol, name, quantity, yen } of pasted.values()) {
+        const current = rows.get(symbol)
+        rows.set(symbol, {
+          symbol,
+          name: current?.name ?? (name || symbol),
+          quantity: quantity || (current?.quantity ?? defaultQuantity(symbol)),
+          yen: quantity ? Boolean(yen) : current?.yen ?? false,
+          fee: current?.fee ?? '',
+        })
+      }
+      setSelected([...rows.values()])
       setPasteText(unread.join('\n'))
       setPasteError(unread.length ? `${pasted.size}銘柄を反映しました。残った行の銘柄コード・数量を確認してください。` : '')
       clearResult()
@@ -149,32 +205,25 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
     event.preventDefault()
     if (busy) return
     clearResult()
-    const entries = selected.map(({ symbol }) => [symbol, Number(quantities[symbol])] as const)
-    const cashAmount = Number(cash)
-    if (!Number.isFinite(cashAmount) || cashAmount < 0) {
-      setError('現金・銀行預金には0以上の金額を入力してください。')
+    const issue = inputError(draft)
+    if (issue) {
+      setError(issue)
       return
     }
-    if (!entries.length && cashAmount === 0) {
-      setError('保有銘柄か現金・銀行預金の金額を入力してください。')
-      return
-    }
-    if (entries.some(([, quantity]) => !Number.isFinite(quantity) || quantity <= 0)) {
-      setError('銘柄ごとに正の保有数量か評価額を入力してください。')
-      return
-    }
-    if (months && Object.values(feeAdjustments).some((change) => !Number.isFinite(change) || Math.abs(change) >= 1)) {
-      setError('投信の費用差は、−100より大きく100未満の数値で入力してください。')
-      return
+    const positions: Record<string, number> = {}
+    const fundValues: Record<string, number> = {}
+    for (const { symbol, quantity, yen } of selected) {
+      const amounts = yen ? fundValues : positions
+      amounts[symbol] = Number(quantity)
     }
     setBusy(true)
     try {
       setResult(await analyzeHoldings({
         valuation_date: dateMode === 'selected' ? day : undefined,
         market: marketForSelection(selected),
-        positions: Object.fromEntries(entries.filter(([symbol]) => !valueInputs[symbol])),
-        fund_values_jpy: Object.fromEntries(entries.filter(([symbol]) => valueInputs[symbol])),
-        cash_jpy: cashAmount, scenario_months: months,
+        positions,
+        fund_values_jpy: fundValues,
+        cash_jpy: Number(cash), scenario_months: months,
         fund_fee_changes: months ? feeAdjustments : undefined,
       }))
     } catch (reason) {
@@ -191,12 +240,9 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
         <form onSubmit={submit}>
           <fieldset disabled={busy}>
             <SymbolPicker selected={selected} limit={config.max_holdings_tickers} onChange={(symbols) => {
-              setSelected(symbols)
-              setQuantities((current) => Object.fromEntries(
-                symbols.map(({ symbol }) => [symbol, current[symbol] ?? defaultQuantity(symbol)]),
-              ))
-              setFundFees((current) => Object.fromEntries(symbols.map(({ symbol }) => [symbol, current[symbol] ?? ''])))
-              setValueInputs((current) => Object.fromEntries(symbols.map(({ symbol }) => [symbol, current[symbol] ?? false])))
+              setSelected(symbols.map((match) => selected.find((row) => row.symbol === match.symbol) ?? {
+                ...match, quantity: defaultQuantity(match.symbol), yen: false, fee: '',
+              }))
               clearResult()
             }} />
             <details className="holdings-input-details">
@@ -210,15 +256,11 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
               <button className="text-button" type="button" disabled={!pasteText.trim()} onClick={applyPaste}>入力に反映</button>
               {pasteError && <p className="error" role="alert">{pasteError}</p>}
             </details>
-            {selected.map(({ symbol, name }, index) => (
+            {selected.map(({ symbol, name, yen, quantity }, index) => (
               <div className="holding-quantity" key={symbol}>
-                <label htmlFor={`holding-quantity-${index}`}>{name} の{valueInputs[symbol] ? '評価額（円）' : `保有数量（${units(symbol)}）`}</label>
+                <label htmlFor={`holding-quantity-${index}`}>{name} の{yen ? '評価額（円）' : `保有数量（${units(symbol)}）`}</label>
                 <input id={`holding-quantity-${index}`} type="number" min="0" step="any" required
-                  value={quantities[symbol] ?? ''} onInput={(event) => {
-                    const quantity = event.currentTarget.value
-                    setQuantities((current) => ({ ...current, [symbol]: quantity }))
-                    clearResult()
-                  }} />
+                  value={quantity} onInput={(event) => updateHolding(symbol, { quantity: event.currentTarget.value })} />
               </div>
             ))}
             <label htmlFor="holdings-cash">現金・銀行預金（円）</label>
@@ -253,20 +295,31 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
               <details className="holdings-input-details">
                 <summary>投資信託の費用を調整</summary>
                 <p className="muted">運用費用は基準価額に反映済みです。年率費用が0.1ポイント上がる想定なら「0.1」を入力します。</p>
-                {funds.map(({ symbol, name }, index) => (
+                {funds.map(({ symbol, name, fee }, index) => (
                   <div className="holding-quantity" key={symbol}>
                     <label htmlFor={`holding-fee-${index}`}>{name} の費用差（年率・ポイント）</label>
                     <input id={`holding-fee-${index}`} type="number" step="any" placeholder="0"
-                      value={fundFees[symbol] ?? ''} onInput={(event) => {
-                        const change = event.currentTarget.value
-                        setFundFees((current) => ({ ...current, [symbol]: change }))
-                        clearResult()
-                      }} />
+                      value={fee} onInput={(event) => updateHolding(symbol, { fee: event.currentTarget.value })} />
                   </div>
                 ))}
               </details>
             )}
             <button className="primary" type="submit">保有資産を評価</button>
+            <div className="holdings-save">
+              <button type="button" className="secondary" onClick={saveHoldings}
+                disabled={!selected.length && !(Number(cash) > 0)}>
+                {stored.saved ? '明細を上書き保存' : '明細を端末に保存'}
+              </button>
+              {stored.saved && (
+                <div className="saved-actions">
+                  <button type="button" className="text-button" onClick={restoreHoldings}>明細を復元</button>
+                  <button type="button" className="text-button danger" onClick={forgetHoldings}>保存した明細を削除</button>
+                </div>
+              )}
+              <p className="muted">このブラウザに保存し、次回自動で復元します。共有端末での保存はお控えください。</p>
+              {saveMessage && <p className="save-status" role="status">{saveMessage}</p>}
+              {(saveError || stored.error) && <p className="error" role="alert">{saveError || stored.error}</p>}
+            </div>
           </fieldset>
         </form>
       </section>
@@ -274,7 +327,7 @@ export default function HoldingsWorkspace({ config }: { config: AnalysisConfig }
         <h2 id="holdings-results">保有資産の評価</h2>
         {busy && <LoadingSkeleton area="results" />}
         {error && <p className="error" role="alert">{error}</p>}
-        {!result && !busy && !error && <p className="empty">保有銘柄と数量、または現金・銀行預金を入力してください。</p>}
+        <HoldingsHistory result={result} showEmpty={!busy && !error} />
         {result && <HoldingsResults result={result} selected={selected} feeAdjustments={feeAdjustments} />}
       </section>
     </div>

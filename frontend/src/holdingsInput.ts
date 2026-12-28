@@ -25,9 +25,9 @@ function exchangeSymbol(line: string) {
 
 function fundNameKey(name: string) {
   return name.normalize('NFKC').toUpperCase()
-    .replace(/<(H[無有])>/g, '($1)')
-    .replace(/<[^>]+>|〈購入・換金手数料なし〉|【購入・換金手数料なし】/g, '')
     .replace(/[\s・-]/g, '')
+    .replace(/[<〈【](?:購入換金手数料なし|愛称:[^>〉】]+)[>〉】]/g, '')
+    .replace(/[<〈]([^>〉]+)[>〉]/g, '($1)')
     .replace(/積立設定中$/, '')
 }
 

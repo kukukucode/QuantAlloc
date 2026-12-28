@@ -76,6 +76,8 @@ jobs:
           "$RUNNER_TEMP/runtime-venv/bin/python" -m pip check
       - name: Build frontend
         run: npm ci --prefix frontend --include=dev && npm run build --prefix frontend
+      - name: Test holdings persistence and brokerage imports
+        run: node --experimental-strip-types --test frontend/tests/holdings.test.mjs
       - name: Smoke-test the Vercel entry point without local or dev dependencies
         run: |
           "$RUNNER_TEMP/runtime-venv/bin/python" scripts/check_vercel_runtime.py
