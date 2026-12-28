@@ -50,7 +50,7 @@ type Page = AnalysisPage | 'holdings'
 const pages = {
   portfolio: { title: 'ポートフォリオ分析', description: '日本株・米国株・国内投資信託の配分戦略を検証し、ベンチマークと比較します。' },
   stock: { title: '個別銘柄分析', description: '日本株・米国株から1銘柄を選び、保有した場合の過去成績をベンチマークと比較します。' },
-  holdings: { title: '保有資産', description: '保有銘柄と数量から評価額と配分を確認し、将来の資産額を試算します。' },
+  holdings: { title: '保有資産', description: '保有銘柄と現金を評価し、記録した資産推移と将来のシナリオを確認できます。' },
 } satisfies Record<Page, { title: string; description: string }>
 
 function currentPage(): Page {
